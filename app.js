@@ -1,4 +1,4 @@
-/* Sentara Akupunktur - Frontend PWA (Tahap 1 + 2 + 3) */
+/* Sentara Akupunktur - Frontend PWA (Tahap 1 - 4) */
 (function () {
   'use strict';
 
@@ -186,12 +186,14 @@
     jadwal: ['Jadwal Terapi', 'Kalender terapi, pengingat pasien'],
     layanan: ['Layanan & Paket', 'Harga layanan, paket, kuota sesi & masa berlaku'],
     bayar: ['Pembayaran', 'Transaksi, invoice, pengeluaran & rekap kas'],
-    kritik: ['Kritik & Saran', 'Masukan dari pasien']
+    kritik: ['Kritik & Saran', 'Masukan dari pasien'],
+    laporan: ['Laporan Bulanan', 'Ringkasan klinik, ekspor Excel & PDF'],
+    backup: ['Backup & Pemulihan', 'Cadangan data dan pemulihan data terhapus']
   };
   var SOON = [];
 
   function renderShell() {
-    var nav = [['dashboard', 'home', 'Dashboard'], ['pasien', 'users', 'Data Pasien'], ['rekam', 'clip', 'Rekam Medis'], ['kasus', 'book', 'Kasus'], ['jadwal', 'calendar', 'Jadwal Terapi'], ['layanan', 'pkg', 'Layanan & Paket'], ['bayar', 'card', 'Pembayaran'], ['kritik', 'msg', 'Kritik & Saran']].map(function (n) {
+    var nav = [['dashboard', 'home', 'Dashboard'], ['pasien', 'users', 'Data Pasien'], ['rekam', 'clip', 'Rekam Medis'], ['kasus', 'book', 'Kasus'], ['jadwal', 'calendar', 'Jadwal Terapi'], ['layanan', 'pkg', 'Layanan & Paket'], ['bayar', 'card', 'Pembayaran'], ['kritik', 'msg', 'Kritik & Saran']].concat(state.user.role === 'admin' ? [['laporan', 'file', 'Laporan Bulanan'], ['backup', 'lock', 'Backup & Pemulihan']] : []).map(function (n) {
       return '<button class="nav" data-nav="' + n[0] + '">' + ic(n[1]) + n[2] + '</button>';
     }).join('') + SOON.map(function (n) {
       return '<button class="nav dis" data-soon>' + ic(n[0]) + n[1] + '<small>Segera</small></button>';
@@ -222,16 +224,16 @@
     loadPage();
   }
 
-  function go(p) { state.page = p; store.set('sentara_page', p); loadPage(); }
+  function go(p) { staleCheck(); state.page = p; store.set('sentara_page', p); loadPage(); }
 
   function loadPage() {
-    if (!PAGES[state.page]) state.page = 'dashboard';
+    if (!PAGES[state.page] || (/^(laporan|backup)$/.test(state.page) && state.user.role !== 'admin')) state.page = 'dashboard';
     $('#ttl').textContent = PAGES[state.page][0];
     $('#sub').textContent = PAGES[state.page][1];
     $('#btnForm').classList.toggle('hidden', state.page !== 'pasien');
     document.querySelectorAll('.nav[data-nav]').forEach(function (b) { b.classList.toggle('on', b.dataset.nav === state.page); });
     window.scrollTo(0, 0);
-    ({ pasien: pagePasien, rekam: pageRekam, kasus: pageKasus, jadwal: pageJadwal, layanan: pageLP, bayar: pageBayar, kritik: pageKritik }[state.page] || pageDashboard)();
+    ({ pasien: pagePasien, rekam: pageRekam, kasus: pageKasus, jadwal: pageJadwal, layanan: pageLP, bayar: pageBayar, kritik: pageKritik, laporan: pageLaporan, backup: pageBackup }[state.page] || pageDashboard)();
   }
 
   /* ---------- menu titik tiga ---------- */
@@ -241,7 +243,8 @@
     var admin = state.user.role === 'admin';
     var items = [
       ['form', 'star', 'Tampilan Form Pasien'],
-      ['profil', 'user', 'Profil & Password']
+      ['profil', 'user', 'Profil & Password'],
+      ['refresh', 'activity', 'Muat Ulang Data']
     ];
     if (admin) items.push(['hr'], ['users', 'users', 'Pengguna & Hak Akses'], ['loglogin', 'clock', 'Riwayat Login'], ['logubah', 'file', 'Riwayat Perubahan Data']);
     items.push(['hr'], ['logout', 'logout', 'Keluar']);
@@ -256,7 +259,7 @@
     m.onclick = function (e) {
       var b = e.target.closest('[data-m]'); if (!b) return;
       closeMenu();
-      ({ form: feedbackForm, profil: profileForm, users: usersModal, loglogin: function () { logsModal('login'); }, logubah: function () { logsModal('ubah'); }, logout: doLogout })[b.dataset.m]();
+      ({ form: feedbackForm, profil: profileForm, refresh: refreshAll, users: usersModal, loglogin: function () { logsModal('login'); }, logubah: function () { logsModal('ubah'); }, logout: doLogout })[b.dataset.m]();
     };
     document.body.appendChild(m);
   }
@@ -619,7 +622,7 @@
 
   var KAT = ['Musculoskeletal (Otot, Tulang, dan Sendi)', 'Neuromuskular (Saraf dan Fungsi Otot)', 'Pain Management (Manajemen Nyeri)', 'Gastrointestinal (Pencernaan)', 'Respiratory dan ENT (Pernapasan dan THT)', 'Mental Health dan Sleep Disorders', "Gynecology dan Women's Health", 'Endocrine dan Metabolic Disorders', 'Cardiovascular (Jantung dan Pembuluh Darah)', 'Urology (Saluran Kemih)', 'Dermatology (Kulit)', 'Supportive dan Rehabilitation Care'];
   var KAT_NOTE = { 8: 'Diteliti sebagai terapi pendamping.', 9: 'Kasus yang diteliti. Bukan pengganti obat jantung, penanganan hipertensi, atau terapi emergensi.', 10: 'Kasus yang diteliti.', 11: 'Kasus yang diteliti.' };
-  var STATUS = { terjadwal: ['Terjadwal', 'amber'], berhasil: ['Berhasil', 'on'], selesai: ['Selesai', 'blue'] };
+  var STATUS = { terjadwal: ['Terjadwal', 'amber'], selesai: ['Selesai', 'on'], berhasil: ['Selesai', 'on'] };
   var ALAT = [['Elektrostimulator', 'Elektrostimulator'], ['Moksibusi', 'Moksibusi'], ['Kerik', 'Kerik'], ['Kop', 'Kop']];
   var OPT = {
     warna: ['Pucat', 'Merah muda (normal)', 'Merah', 'Merah tua', 'Ungu', 'Ungu kebiruan'],
@@ -717,7 +720,7 @@
   function pageRekam() {
     var v = $('#view'), sortOpts = [['tanggal:-1', 'Tanggal terbaru'], ['tanggal:1', 'Tanggal terlama'], ['nama:1', 'Nama A–Z'], ['nama:-1', 'Nama Z–A'], ['kasus:1', 'Kasus A–Z'], ['status:1', 'Status']];
     v.innerHTML = '<div class="card toolbar"><div class="search">' + ic('search') + '<input id="rq" type="search" placeholder="Cari nama, nomor RM, atau kasus..." autocomplete="off" value="' + esc(state.rq) + '"></div>' +
-      '<select id="rst" aria-label="Filter status"><option value="all">Semua Status</option><option value="terjadwal">Terjadwal</option><option value="berhasil">Berhasil</option><option value="selesai">Selesai</option></select>' +
+      '<select id="rst" aria-label="Filter status"><option value="all">Semua Status</option><option value="terjadwal">Terjadwal</option><option value="selesai">Selesai</option></select>' +
       '<select id="rso" aria-label="Urutkan">' + sortOpts.map(function (o) { return '<option value="' + o[0] + '">Urutkan: ' + o[1] + '</option>'; }).join('') + '</select>' +
       '<button class="btn btn-grad" id="radd">' + ic('plus') + ' Tambah Tindakan</button></div><div class="card plist rlist" id="rlist"><div class="empty">Memuat rekam medis…</div></div>';
     $('#rst').value = state.rst; $('#rso').value = state.rs;
@@ -848,7 +851,9 @@
     var sec = function (t, rows) { return '<h4 class="dh">' + t + '</h4>' + kvs(rows); };
     var ndTxt = function (s) { var a = ['cun', 'quan', 'chi'].map(function (p) { return r['nd' + s + '_' + p] ? p.charAt(0).toUpperCase() + p.slice(1) + ': ' + r['nd' + s + '_' + p] : ''; }).filter(Boolean); return a.join(' • '); };
     var w = openModal('Detail Rekam Medis',
-      '<div style="margin-bottom:6px">' + stChip(r.status) + '</div>' +
+      '<div class="stbox"><div>' + stChip(r.status) + (r.manual ? ' <small class="mut">diatur manual</small>' : ' <small class="mut">otomatis</small>') + '</div>' +
+      '<div class="stsel"><select id="stSel" aria-label="Ubah status"><option value="auto">Otomatis (ikuti pembayaran / paket)</option><option value="terjadwal">Terjadwal</option><option value="selesai">Selesai</option></select><button class="btn btn-soft btn-sm" id="stSave">Simpan status</button></div>' +
+      '<p class="hint" style="margin:6px 0 0">Otomatis: menjadi Selesai saat pembayaran lunas atau memakai paket.</p></div>' +
       sec('Tindakan', [['Tanggal', fmtTgl(r.tanggal)], ['Pasien', (pp.nama || '-') + ' • ' + r.rm], ['Kasus', r.kasus], ['Layanan', layNames(r)], ['Alat', (r.alat || []).join(', ')], ['Saran/pantangan', r.saran], ['Rencana berikutnya', r.rencana]]) +
       sec('Anamnesis', [['Keluhan utama', r.keluhan], ['Operasi/ring jantung', r.operasi], ['Konsumsi obat', r.obat], ['Alergi', r.alergi], ['Terapi sebelumnya', r.terapiSbl], ['Memperberat', r.berat], ['Mengurangi', r.ringan]]) +
       sec('Pemeriksaan fisik', [['Tekanan darah', r.td], ['Denyut nadi', r.nadiHr], ['Suhu', r.suhu]]) +
@@ -861,6 +866,15 @@
       sec('Kesimpulan TCM', [['Sindrom', r.sindrom], ['Prinsip terapi', r.prinsip], ['Titik', r.titik]]) +
       '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button><button class="btn btn-soft" id="dE">' + ic('pencil') + ' Edit</button>' + (state.user.role === 'admin' ? '<button class="btn btn-red" id="dD">' + ic('trash') + '</button>' : '') + '</div>', { wide: true });
     $('#dE', w).onclick = function () { closeModal(); recForm(r); };
+    $('#stSel', w).value = r.manual ? r.status : 'auto';
+    $('#stSave', w).onclick = async function () {
+      busy(this, true, 'Menyimpan…');
+      try {
+        var s = await api('rm.status', { id: r.id, status: $('#stSel', w).value });
+        r.status = s.status; r.manual = s.manual; closeModal(); toast('Status diubah.');
+        if (state.page === 'rekam') renderRecs(); else if (state.page === 'jadwal') renderJadwal();
+      } catch (er) { busy(this, false); toast(er.message, true); }
+    };
     var dd = $('#dD', w); if (dd) dd.onclick = function () { recDelete(r); };
     var fb = $('#dFotoB', w);
     if (fb) fb.onclick = async function () { busy(this, true, 'Memuat…'); try { var f = await api('rm.foto.get', { id: r.foto }); $('#dFoto', w).innerHTML = '<img src="' + f.dataUrl + '" alt="Foto lidah" style="width:100%;max-width:420px;border-radius:14px">'; } catch (e) { busy(this, false); toast(e.message, true); } };
@@ -992,7 +1006,7 @@
       var red = L.some(function (r) { return (r.status || 'terjadwal') === 'terjadwal'; }), grn = L.some(function (r) { return r.status === 'berhasil' || r.status === 'selesai'; });
       h += '<button class="day' + (key === today ? ' today' : '') + (key === state.jd ? ' sel' : '') + '" data-d="' + key + '"><span>' + d + '</span><em>' + (red ? '<u class="dot r"></u>' : '') + (grn ? '<u class="dot g"></u>' : '') + '</em>' + (L.length ? '<small>' + L.length + '</small>' : '') + '</button>';
     }
-    cal.innerHTML = '<div class="calg">' + h + '</div><div class="legend"><span><u class="dot r"></u> Terjadwal</span><span><u class="dot g"></u> Selesai / berhasil</span></div>';
+    cal.innerHTML = '<div class="calg">' + h + '</div><div class="legend"><span><u class="dot r"></u> Terjadwal</span><span><u class="dot g"></u> Selesai</span></div>';
     var L2 = (by[state.jd] || []).slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; });
     $('#jday').innerHTML = '<h3 class="sec">' + esc(fmtHari(state.jd)) + '</h3>' + (L2.length ? L2.map(function (r) {
       var st = r.status || 'terjadwal', pk = activePaket(r.rm).length && st === 'terjadwal';
@@ -1017,7 +1031,7 @@
     var list = activePaket(r.rm);
     var w = openModal('Pakai Paket untuk Tindakan', '<p style="margin:0 0 10px">' + esc(patName(r.rm)) + ' • ' + fmtTgl(r.tanggal) + '</p><div class="f-row"><label>Pilih paket</label><select id="upk">' +
       list.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.nama) + ' — sisa ' + (p.total - p.terpakai) + ' sesi (s.d. ' + fmtD(p.kedaluwarsa) + ')</option>'; }).join('') + '</select></div>' +
-      '<p class="hint">Tindakan akan berstatus Berhasil. Bila kuota habis, paket dan seluruh tindakannya menjadi Selesai.</p><div class="err hidden" id="upErr"></div>' +
+      '<p class="hint">Tindakan akan berstatus Selesai. Bila kuota habis, paket menjadi Selesai.</p><div class="err hidden" id="upErr"></div>' +
       '<div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="upOk">Pakai paket</button></div>');
     $('#upOk', w).onclick = async function () {
       busy(this, true, 'Memproses…');
@@ -1258,8 +1272,11 @@
       showErr('pyErr', ''); busy(btn, true, 'Menyimpan…');
       try {
         var s = await api('pay.save', data); invalidate(); closeModal(); toast('Transaksi tersimpan.');
-        await ensure('pay', 'pay.list'); if (state.page === 'bayar' || state.page === 'jadwal' || state.page === 'layanan') loadPage();
-        invoiceModal(state.pay.filter(function (x) { return x.id === s.id; })[0] || s);
+        await ensure('pay', 'pay.list');
+        var saved = state.pay.filter(function (x) { return x.id === s.id; })[0];
+        if (!saved) { delete s.rmStatus; state.pay.unshift(s); toast('Transaksi terkirim, tetapi belum terbaca dari sheet "Pembayaran". Periksa sheet tersebut di Google Sheet.', true); }
+        if (state.page === 'bayar' || state.page === 'jadwal' || state.page === 'layanan') loadPage();
+        invoiceModal(saved || s);
       } catch (er) { busy(btn, false); showErr('pyErr', er.message); }
     };
   }
@@ -1401,6 +1418,162 @@
       catch (er) { b.disabled = false; toast(er.message, true); }
     };
   }
+
+  /* ================= TAHAP 4: LAPORAN, BACKUP, PEMULIHAN, PENYEMPURNAAN ================= */
+  state.trash = null; state.backups = null; state.rpm = nowLocal().slice(0, 7); state.stamp = Date.now();
+
+  var CACHE_KEYS = ['patients', 'records', 'paket', 'pay', 'exp', 'kritik', 'layanan', 'kasus'];
+  function dropCache() { CACHE_KEYS.forEach(function (k) { state[k] = null; }); state.stamp = Date.now(); }
+  function staleCheck() { if (Date.now() - (state.stamp || 0) > 45000) dropCache(); }
+  function refreshAll() { dropCache(); toast('Data dimuat ulang.'); loadPage(); }
+
+  /* ---- penulis XLSX sederhana (tanpa pustaka) ---- */
+  function crc32(b) {
+    var t = crc32.t, c, n, k;
+    if (!t) { t = crc32.t = []; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } }
+    var crc = -1; for (n = 0; n < b.length; n++) crc = (crc >>> 8) ^ t[(crc ^ b[n]) & 255];
+    return (crc ^ -1) >>> 0;
+  }
+  function zipStore(files) {
+    var enc = new TextEncoder(), parts = [], cd = [], off = 0;
+    files.forEach(function (f) {
+      var nm = enc.encode(f.name), data = enc.encode(f.text), crc = crc32(data), sz = data.length;
+      var h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(12, 0x21, true);
+      h.setUint32(14, crc, true); h.setUint32(18, sz, true); h.setUint32(22, sz, true); h.setUint16(26, nm.length, true);
+      parts.push(new Uint8Array(h.buffer), nm, data);
+      var c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(14, 0x21, true);
+      c.setUint32(16, crc, true); c.setUint32(20, sz, true); c.setUint32(24, sz, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+      cd.push(new Uint8Array(c.buffer), nm); off += 30 + nm.length + sz;
+    });
+    var cdSize = cd.reduce(function (s, x) { return s + x.length; }, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cdSize, true); e.setUint32(16, off, true);
+    return new Blob(parts.concat(cd, [new Uint8Array(e.buffer)]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function colL(i) { var s = ''; i++; while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+  function xlsx(sheets) {
+    var X = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ''); };
+    var files = [
+      { name: '[Content_Types].xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + sheets.map(function (s, i) { return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join('') + '</Types>' },
+      { name: '_rels/.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { name: 'xl/workbook.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + sheets.map(function (s, i) { return '<sheet name="' + X(s.name.replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31)) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join('') + '</sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map(function (s, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join('') + '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+      { name: 'xl/styles.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' }
+    ];
+    sheets.forEach(function (s, i) {
+      var w = s.widths || [], cols = s.rows[0] ? '<cols>' + s.rows[0].map(function (_, j) { return '<col min="' + (j + 1) + '" max="' + (j + 1) + '" width="' + (w[j] || 18) + '" customWidth="1"/>'; }).join('') + '</cols>' : '';
+      var body = s.rows.map(function (row, r) {
+        return '<row r="' + (r + 1) + '">' + row.map(function (v, c) {
+          var ref = colL(c) + (r + 1);
+          if (typeof v === 'number') return '<c r="' + ref + '" s="2"><v>' + v + '</v></c>';
+          return '<c r="' + ref + '" t="inlineStr"' + (s.boldRows && s.boldRows.indexOf(r) > -1 ? ' s="1"' : '') + '><is><t xml:space="preserve">' + X(v == null ? '' : v) + '</t></is></c>';
+        }).join('') + '</row>';
+      }).join('');
+      files.push({ name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' + cols + '<sheetData>' + body + '</sheetData></worksheet>' });
+    });
+    return zipStore(files);
+  }
+  function download(blob, name) {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+
+  /* ---- LAPORAN BULANAN ---- */
+  function reportData(ym) {
+    var inM = function (s) { return dayOf(s).slice(0, 7) === ym; };
+    var pays = state.pay.filter(function (p) { return inM(p.tanggal); }), exps = state.exp.filter(function (e) { return inM(e.tanggal); }), recs = state.records.filter(function (r) { return inM(r.tanggal); });
+    var R = { ym: ym, pays: pays, exps: exps, recs: recs, tunai: 0, transfer: 0, refund: 0, keluar: 0, kat: {}, lay: {}, kasus: {}, hari: {} };
+    pays.forEach(function (p) {
+      if (p.tipe === 'refund') { R.refund += p.jumlah; R.hari[dayOf(p.tanggal)] = (R.hari[dayOf(p.tanggal)] || 0) - p.jumlah; }
+      else { R[p.metode === 'transfer' ? 'transfer' : 'tunai'] += p.jumlah; R.hari[dayOf(p.tanggal)] = (R.hari[dayOf(p.tanggal)] || 0) + p.jumlah; }
+    });
+    exps.forEach(function (e) { R.keluar += e.jumlah; R.kat[e.kategori] = (R.kat[e.kategori] || 0) + e.jumlah; });
+    recs.forEach(function (r) { (r.layanan || []).forEach(function (l) { R.lay[l.nama] = (R.lay[l.nama] || 0) + 1; }); if (r.kasus) R.kasus[r.kasus] = (R.kasus[r.kasus] || 0) + 1; });
+    R.masuk = R.tunai + R.transfer; R.bersih = R.masuk - R.refund; R.laba = R.bersih - R.keluar;
+    R.selesai = recs.filter(function (r) { return (r.status || 'terjadwal') === 'selesai'; }).length; R.jadwal = recs.length - R.selesai;
+    R.baru = state.patients.filter(function (p) { return String(p.dibuat).slice(0, 7) === ym; }).length;
+    R.pasienUnik = Object.keys(recs.reduce(function (o, r) { o[r.rm] = 1; return o; }, {})).length;
+    R.paketAktif = state.paket.filter(function (p) { return p.status === 'aktif'; }).length;
+    return R;
+  }
+  function topList(o, n) { return Object.keys(o).map(function (k) { return [k, o[k]]; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, n || 8); }
+  function pageLaporan() {
+    var v = $('#view');
+    v.innerHTML = '<div class="card toolbar no-print"><div class="f-row" style="margin:0;flex:1;min-width:150px"><input class="inp" type="month" id="rpm" value="' + state.rpm + '" aria-label="Bulan laporan"></div>' +
+      '<button class="btn btn-soft" id="rpX">' + ic('file') + ' Unduh Excel</button><button class="btn btn-grad" id="rpP">' + ic('clip') + ' Cetak / PDF</button></div><div id="reportArea"><div class="card empty">Memuat data laporan…</div></div>';
+    Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list'), ensure('pay', 'pay.list'), ensure('exp', 'exp.list'), ensure('paket', 'paket.list')]).then(function () { if (state.page === 'laporan' && $('#reportArea')) renderLaporan(); })
+      .catch(function (e) { if (state.page === 'laporan' && $('#reportArea')) loadErr($('#reportArea'), e.message, pageLaporan); });
+    $('#rpm').onchange = function () { if (this.value) { state.rpm = this.value; if (state.records) renderLaporan(); } };
+    $('#rpP').onclick = function () { if (!state.pay) return; document.body.classList.add('printing'); setTimeout(function () { window.print(); setTimeout(function () { document.body.classList.remove('printing'); }, 400); }, 50); };
+    $('#rpX').onclick = function () { if (state.pay) exportXlsx(reportData(state.rpm)); };
+  }
+  function renderLaporan() {
+    var a = $('#reportArea'); if (!a || !state.pay) return;
+    var R = reportData(state.rpm), p = state.rpm.split('-'), judul = BLN[+p[1] - 1] + ' ' + p[0];
+    var tbl = function (rows, empty) { return rows.length ? '<table class="tbl">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td style="text-align:right"><b>' + esc(r[1]) + '</b></td></tr>'; }).join('') + '</table>' : '<p class="hint">' + empty + '</p>'; };
+    a.innerHTML = '<div class="card rep"><div class="rep-h"><img src="logo.png" alt=""><div><b>SENTARA AKUPUNKTUR</b><span>Laporan Bulanan • ' + esc(judul) + '</span></div></div>' +
+      stats([['Pendapatan bersih', rp(R.bersih), 'pos'], ['Pengeluaran', rp(R.keluar), 'neg'], ['Laba / rugi', rp(R.laba), R.laba < 0 ? 'neg' : 'pos']]) +
+      '<h4 class="dh">Keuangan</h4>' + tbl([['Pemasukan tunai', rp(R.tunai)], ['Pemasukan transfer', rp(R.transfer)], ['Refund', '− ' + rp(R.refund)], ['Pendapatan bersih', rp(R.bersih)], ['Pengeluaran', '− ' + rp(R.keluar)], ['Laba / rugi', rp(R.laba)]], '') +
+      '<h4 class="dh">Kunjungan & pasien</h4>' + tbl([['Total tindakan', R.recs.length], ['Selesai', R.selesai], ['Masih terjadwal', R.jadwal], ['Pasien yang berkunjung', R.pasienUnik], ['Pasien baru terdaftar', R.baru], ['Paket aktif saat ini', R.paketAktif]], '') +
+      '<h4 class="dh">Layanan terbanyak</h4>' + tbl(topList(R.lay).map(function (x) { return [x[0], x[1] + 'x']; }), 'Belum ada data.') +
+      '<h4 class="dh">Kasus terbanyak</h4>' + tbl(topList(R.kasus).map(function (x) { return [x[0], x[1] + 'x']; }), 'Belum ada data.') +
+      '<h4 class="dh">Pengeluaran per kategori</h4>' + tbl(topList(R.kat, 12).map(function (x) { return [x[0], rp(x[1])]; }), 'Belum ada pengeluaran.') +
+      '<h4 class="dh">Pendapatan bersih per hari</h4>' + tbl(Object.keys(R.hari).sort().map(function (d) { return [fmtD(d), rp(R.hari[d])]; }), 'Belum ada transaksi.') +
+      '<p class="hint" style="margin-top:14px">Dicetak ' + esc(fmtTgl(nowLocal())) + '</p></div>';
+  }
+  function exportXlsx(R) {
+    var sum = [['Laporan Bulanan Sentara Akupunktur', R.ym], ['', ''], ['Pemasukan tunai', R.tunai], ['Pemasukan transfer', R.transfer], ['Refund', R.refund], ['Pendapatan bersih', R.bersih], ['Pengeluaran', R.keluar], ['Laba / rugi', R.laba], ['', ''],
+      ['Total tindakan', R.recs.length], ['Selesai', R.selesai], ['Masih terjadwal', R.jadwal], ['Pasien berkunjung', R.pasienUnik], ['Pasien baru', R.baru], ['Paket aktif', R.paketAktif], ['', ''], ['Layanan terbanyak', 'Jumlah']].concat(topList(R.lay, 20)).concat([['', ''], ['Kasus terbanyak', 'Jumlah']]).concat(topList(R.kasus, 20));
+    var trx = [['Tanggal', 'Invoice', 'No. RM', 'Pasien', 'Jenis', 'Metode', 'Tagihan', 'Diskon', 'Jumlah', 'Catatan']].concat(R.pays.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (p) {
+      return [p.tanggal.replace('T', ' '), p.inv, p.rm, patName(p.rm), p.tipe === 'refund' ? 'Refund' : p.jenis === 'dp' ? 'DP' : 'Lunas', p.metode === 'transfer' ? 'Transfer' : 'Tunai', p.tagihan, p.diskon, p.tipe === 'refund' ? -p.jumlah : p.jumlah, p.catatan || ''];
+    }));
+    var ex = [['Tanggal', 'Kategori', 'Keterangan', 'Metode', 'Jumlah']].concat(R.exps.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (e) { return [e.tanggal, e.kategori, e.ket, e.metode === 'transfer' ? 'Transfer' : 'Tunai', e.jumlah]; }));
+    var kj = [['Tanggal', 'No. RM', 'Pasien', 'Kasus', 'Layanan', 'Status']].concat(R.recs.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (r) { return [r.tanggal.replace('T', ' '), r.rm, patName(r.rm), r.kasus || '', layNames(r), (STATUS[r.status || 'terjadwal'] || STATUS.terjadwal)[0]]; }));
+    download(xlsx([{ name: 'Ringkasan', rows: sum, widths: [34, 20], boldRows: [0, 16, 17 + topList(R.lay, 20).length + 1] }, { name: 'Transaksi', rows: trx, boldRows: [0] }, { name: 'Pengeluaran', rows: ex, boldRows: [0] }, { name: 'Kunjungan', rows: kj, boldRows: [0], widths: [18, 14, 24, 28, 34, 12] }]), 'Laporan-Sentara-' + R.ym + '.xlsx');
+    toast('File Excel diunduh.');
+  }
+
+  /* ---- BACKUP & PEMULIHAN ---- */
+  function pageBackup() {
+    var v = $('#view');
+    v.innerHTML = '<div id="bkroot"><div class="card plain" style="padding:16px"><b>Backup data</b><p class="hint" style="margin:6px 0 12px">Salinan seluruh Google Sheet disimpan di folder "Sentara - Backup" pada Google Drive Anda (14 salinan terbaru dipertahankan). Backup otomatis harian aktif setelah fungsi <b>T4_setupBackup</b> dijalankan sekali di Apps Script.</p><button class="btn btn-grad btn-block" id="bkMake">' + ic('lock') + ' Buat Backup Sekarang</button></div>' +
+      '<h3 class="sec">Riwayat backup</h3><div class="card plain" id="bkList"><div class="empty">Memuat…</div></div>' +
+      '<h3 class="sec">Data terhapus</h3><p class="hint" style="margin:0 0 8px">Data yang dihapus tidak hilang dari Sheet dan bisa dipulihkan di sini.</p><div class="card plain" id="trList"><div class="empty">Memuat…</div></div></div>';
+    $('#bkMake').onclick = async function () {
+      busy(this, true, 'Membuat backup…');
+      try { var b = await api('backup.make'); state.backups = null; toast('Backup dibuat: ' + b.nama); pageBackup(); } catch (e) { busy(this, false); toast(e.message, true); }
+    };
+    api('backup.list').then(function (l) { state.backups = l; var el = $('#bkList'); if (!el || state.page !== 'backup') return;
+      el.innerHTML = l.length ? l.map(function (b) { return '<div class="lrow"><div class="lm"><b>' + esc(b.nama) + '</b><span class="mut">' + esc(b.waktu) + '</span></div><a class="btn btn-gray btn-sm" target="_blank" rel="noopener" href="' + esc(b.url) + '">Buka</a></div>'; }).join('') : '<div class="empty">Belum ada backup.</div>';
+    }).catch(function (e) { if ($('#bkList')) loadErr($('#bkList'), e.message, pageBackup); });
+    api('trash.list').then(function (l) { state.trash = l; renderTrash(); }).catch(function (e) { if ($('#trList')) loadErr($('#trList'), e.message, pageBackup); });
+  }
+  function renderTrash() {
+    var el = $('#trList'); if (!el || state.page !== 'backup') return;
+    el.innerHTML = state.trash.length ? state.trash.map(function (t, i) {
+      return '<div class="lrow"><div class="lm"><b>' + esc(t.judul) + '</b><span class="mut">' + esc(t.jenis) + (t.ket ? ' • ' + esc(t.ket) : '') + ' • dihapus ' + esc(String(t.waktu).slice(0, 16).replace('T', ' ')) + '</span></div><button class="btn btn-soft btn-sm" data-i="' + i + '">Pulihkan</button></div>';
+    }).join('') : '<div class="empty">Tidak ada data terhapus.</div>';
+    el.onclick = async function (e) {
+      var b = e.target.closest('[data-i]'); if (!b) return; var t = state.trash[+b.dataset.i]; if (!t) return;
+      busy(b, true, '…');
+      try { await api('trash.restore', { tipe: t.tipe, id: t.id }); state.trash.splice(+b.dataset.i, 1); dropCache(); renderTrash(); toast('Data dipulihkan.'); }
+      catch (er) { busy(b, false); toast(er.message, true); }
+    };
+  }
+
+  /* ---- penyempurnaan: offline, muat ulang saat kembali, error global ---- */
+  (function () {
+    var bar = document.createElement('div'); bar.id = 'offBar'; bar.className = 'offbar hidden'; bar.textContent = 'Tidak ada koneksi internet. Data tidak dapat disimpan.'; document.body.appendChild(bar);
+    var upd = function () { bar.classList.toggle('hidden', navigator.onLine !== false); };
+    window.addEventListener('online', upd); window.addEventListener('offline', upd); upd();
+    var hiddenAt = 0;
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (state.user && hiddenAt && Date.now() - hiddenAt > 60000 && !$('#modalWrap') && !$('#rf')) { dropCache(); loadPage(); }
+    });
+    window.addEventListener('unhandledrejection', function (e) { if (e && e.reason && !/Sesi|terkunci/.test(String(e.reason.message || ''))) toast('Terjadi kesalahan. Coba lagi.', true); });
+  })();
 
   /* ---------- start ---------- */
   function render() { if (state.user) renderShell(); else renderLogin(); }
