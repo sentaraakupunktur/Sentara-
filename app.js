@@ -338,6 +338,24 @@
     var bo = $('#hvOpen', w); if (bo) bo.onclick = function () { window.open(u, '_blank'); };
     var bw = $('#hvWa', w); if (bw) bw.onclick = function () { openWA(waUrl); };
   }
+  /* Salin gambar: coba Clipboard API, lalu cara cadangan (pilih gambar di elemen editable + execCommand) */
+  function huaweiCopy(blob, url) {
+    var viaEdit = function () {
+      return new Promise(function (res) {
+        try {
+          var d = document.createElement('div'), im = document.createElement('img');
+          d.contentEditable = 'true'; d.style.cssText = 'position:fixed;left:0;top:0;opacity:0.01;z-index:-1;width:300px';
+          im.src = url; d.appendChild(im); document.body.appendChild(d);
+          var go = function () {
+            try { d.focus(); var r = document.createRange(); r.selectNode(im); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+              var ok = document.execCommand('copy'); s.removeAllRanges(); d.remove(); res(!!ok); } catch (e) { d.remove(); res(false); }
+          };
+          if (im.complete) go(); else im.onload = go;
+        } catch (e) { res(false); }
+      });
+    };
+    try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(function () { return true; }, viaEdit); } catch (e) { return viaEdit(); }
+  }
   function huaweiSave(blob, name) { // unduh via blob (lebih andal daripada data-URL di WebView Huawei)
     try { var u = URL.createObjectURL(blob), b = document.createElement('a'); b.href = u; b.download = name + '.png'; document.body.appendChild(b); b.click(); b.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 5000); return true; } catch (e) { return false; }
   }
@@ -1383,7 +1401,11 @@
       try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': inv.blob })]).then(function () { return true; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
     };
     $('#ivCopy', w).onclick = async function () {
-      if (IS_HUAWEI) { huaweiViewer(inv.blob, inv.url, p.inv); return; } /* khusus Huawei: salin gambar tidak didukung */
+      if (IS_HUAWEI) { // khusus Huawei
+        var okc = await huaweiCopy(inv.blob, inv.url);
+        toast(okc ? 'Gambar disalin. Buka chat WhatsApp, tekan lama kolom pesan, pilih Tempel. Jika tidak muncul, simpan gambar lalu lampirkan dari galeri.' : 'Gambar belum bisa disalin di perangkat ini. Gunakan Simpan, atau tekan lama gambar.', !okc);
+        return;
+      }
       toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Simpan.', false); };
     $('#ivDl', w).onclick = function () {
       if (IS_HUAWEI) { huaweiSave(inv.blob, p.inv); toast('Menyimpan ' + p.inv + '.png…'); huaweiViewer(inv.blob, inv.url, p.inv); return; } // khusus Huawei: unduh .png lalu tampilkan cadangan simpan manual
