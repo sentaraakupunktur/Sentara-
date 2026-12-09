@@ -324,6 +324,13 @@
   }
 
   /* ---------- PASIEN ---------- */
+  /* Khusus perangkat Huawei/HarmonyOS: unduhan data-URL dan berbagi file sering tidak berjalan di browser/WebView-nya.
+     Perangkat lain (Android biasa, iPhone) tetap memakai perilaku semula. */
+  var IS_HUAWEI = /huawei|harmonyos|hmscore|hms\/|emui/i.test(navigator.userAgent);
+  function openWA(url) { window.open(url, '_blank', 'noopener'); }
+  function huaweiSave(blob, name) { // unduh via blob (lebih andal daripada data-URL di WebView Huawei)
+    try { var u = URL.createObjectURL(blob), b = document.createElement('a'); b.href = u; b.download = name + '.png'; document.body.appendChild(b); b.click(); b.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 5000); return true; } catch (e) { return false; }
+  }
   function waLink(n) {
     var d = String(n || '').replace(/\D/g, '');
     if (!d) return '';
@@ -1063,7 +1070,7 @@
       (wl ? '' : '<p class="hint">Pasien ini belum memiliki nomor WhatsApp. Isi di menu Data Pasien.</p>') +
       '<div class="m-actions"><button class="btn btn-gray" id="remCopy">Salin teks</button><button class="btn btn-grad" id="remWa"' + (wl ? '' : ' disabled') + '>' + ic('phone') + ' WhatsApp</button></div>');
     $('#remCopy', w).onclick = async function () { toast((await copyText($('#remTxt', w).value)) ? 'Teks pengingat disalin.' : 'Gagal menyalin. Tahan teks lalu salin manual.', false); };
-    $('#remWa', w).onclick = function () { window.open(wl + '?text=' + encodeURIComponent($('#remTxt', w).value), '_blank', 'noopener'); };
+    $('#remWa', w).onclick = function () { openWA(wl + '?text=' + encodeURIComponent($('#remTxt', w).value)); };
   }
   function usePaketModal(r) {
     var list = activePaket(r.rm);
@@ -1366,11 +1373,26 @@
       try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': inv.blob })]).then(function () { return true; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
     };
     $('#ivCopy', w).onclick = async function () { toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Unduh.', false); };
-    $('#ivDl', w).onclick = function () { var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove(); };
+    $('#ivDl', w).onclick = function () {
+      if (IS_HUAWEI) { // khusus Huawei: unduh via blob; bila gagal, coba menu bagikan
+        if (huaweiSave(inv.blob, p.inv)) { toast('Gambar diunduh. Jika tidak ditemukan, tekan lama gambar invoice > Simpan gambar.'); return; }
+        var f; try { f = new File([inv.blob], p.inv + '.png', { type: 'image/png' }); } catch (e) {}
+        if (f && navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f] }).catch(function () {});
+        else toast('Tekan lama gambar invoice lalu pilih Simpan gambar.', true);
+        return;
+      }
+      var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove();
+    };
     $('#ivWa', w).onclick = function () {
       var file; try { file = new File([inv.blob], p.inv + '.png', { type: 'image/png' }); } catch (e) {}
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], text: msg }).catch(function () {}); return; }
-      var done = copyImg(); window.open(wl + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+      if (IS_HUAWEI) { // khusus Huawei: simpan gambar invoice ke perangkat dulu, lalu buka WhatsApp untuk dilampirkan dari galeri
+        var saved = huaweiSave(inv.blob, p.inv);
+        toast(saved ? 'Gambar invoice disimpan. Di WhatsApp, ketuk 📎 > Galeri lalu pilih gambar invoice.' : 'Gambar belum bisa disimpan otomatis. Tekan lama gambar invoice > Simpan gambar, lalu lampirkan di WhatsApp.', !saved);
+        setTimeout(function () { openWA(wl + '?text=' + encodeURIComponent(msg)); }, 1200);
+        return;
+      }
+      var done = copyImg(); openWA(wl + '?text=' + encodeURIComponent(msg));
       done.then(function (ok) { toast(ok ? 'Gambar disalin. Tempel (paste) di chat WhatsApp.' : 'Gambar belum bisa dilampirkan otomatis. Gunakan Unduh lalu kirim manual.', !ok); });
     };
   }
