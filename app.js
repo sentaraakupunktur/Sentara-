@@ -328,6 +328,16 @@
      Perangkat lain (Android biasa, iPhone) tetap memakai perilaku semula. */
   var IS_HUAWEI = /huawei|harmonyos|hmscore|hms\/|emui/i.test(navigator.userAgent);
   function openWA(url) { window.open(url, '_blank', 'noopener'); }
+  /* Khusus Huawei: layar penuh gambar invoice agar bisa disimpan dengan tekan-lama, dibuka di tab baru, atau di-screenshot */
+  function huaweiViewer(blob, url, name, waUrl) {
+    var u = ''; try { u = URL.createObjectURL(blob); } catch (e) {}
+    var w = openModal('Simpan gambar invoice',
+      '<p class="hint" style="margin:0 0 8px;line-height:1.5">Tekan lama gambar di bawah, lalu pilih <b>Simpan gambar</b> atau <b>Bagikan</b>. Bisa juga <b>screenshot</b> layar ini, lalu lampirkan dari galeri.</p>' +
+      '<img src="' + url + '" alt="' + esc(name) + '" style="width:100%;border-radius:10px;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto">' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button>' + (u ? '<button class="btn btn-soft" id="hvOpen">Buka di tab baru</button>' : '') + (waUrl ? '<button class="btn btn-grad" id="hvWa">Buka WhatsApp</button>' : '') + '</div>', { wide: true });
+    var bo = $('#hvOpen', w); if (bo) bo.onclick = function () { window.open(u, '_blank'); };
+    var bw = $('#hvWa', w); if (bw) bw.onclick = function () { openWA(waUrl); };
+  }
   function huaweiSave(blob, name) { // unduh via blob (lebih andal daripada data-URL di WebView Huawei)
     try { var u = URL.createObjectURL(blob), b = document.createElement('a'); b.href = u; b.download = name + '.png'; document.body.appendChild(b); b.click(); b.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 5000); return true; } catch (e) { return false; }
   }
@@ -1340,7 +1350,7 @@
         var gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#1F6F9A'); gr.addColorStop(1, '#2FA37A'); g.fillStyle = gr; g.fillRect(0, 0, W, 150);
         g.fillStyle = '#fff'; g.beginPath(); g.arc(80, 75, 48, 0, 7); g.fill();
         if (im.width) { var s = 72 / Math.max(im.width, im.height); g.drawImage(im, 80 - im.width * s / 2, 75 - im.height * s / 2, im.width * s, im.height * s); }
-        g.fillStyle = '#fff'; g.font = 'bold 34px ' + F; g.fillText('SENTARA AKUPUNKTUR', 150, 72); g.font = '20px ' + F; g.fillText('Klinik Akupunktur & Terapi TCM', 150, 104);
+        g.fillStyle = '#fff'; g.font = 'bold 34px ' + F; g.fillText('SENTARA AKUPUNKTUR', 150, 72); g.font = '20px ' + F; g.fillText('Homecare Akupunktur & Bekam', 150, 104);
         g.textAlign = 'right'; g.font = 'bold 28px ' + F; g.fillText(ref ? 'BUKTI REFUND' : 'INVOICE', W - 40, 72); g.font = '20px ' + F; g.fillText(p.inv, W - 40, 104); g.textAlign = 'left';
         var y = 200, row = function (k, v) { g.fillStyle = '#64748B'; g.font = '20px ' + F; g.fillText(k, 40, y); g.fillStyle = '#1B2B3C'; g.font = 'bold 22px ' + F; g.fillText(v, 220, y); y += 38; };
         row('Tanggal', fmtD(p.tanggal) + (timeOf(p.tanggal) ? ' • ' + timeOf(p.tanggal) : '')); row('Pasien', pat.nama); row('No. RM', p.rm); row('Metode', p.metode === 'transfer' ? 'Transfer' : 'Tunai');
@@ -1372,24 +1382,18 @@
     var copyImg = function () {
       try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': inv.blob })]).then(function () { return true; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
     };
-    $('#ivCopy', w).onclick = async function () { toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Unduh.', false); };
+    $('#ivCopy', w).onclick = async function () {
+      if (IS_HUAWEI) { huaweiViewer(inv.blob, inv.url, p.inv); return; } /* khusus Huawei: salin gambar tidak didukung */
+      toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Unduh.', false); };
     $('#ivDl', w).onclick = function () {
-      if (IS_HUAWEI) { // khusus Huawei: unduh via blob; bila gagal, coba menu bagikan
-        if (huaweiSave(inv.blob, p.inv)) { toast('Gambar diunduh. Jika tidak ditemukan, tekan lama gambar invoice > Simpan gambar.'); return; }
-        var f; try { f = new File([inv.blob], p.inv + '.png', { type: 'image/png' }); } catch (e) {}
-        if (f && navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f] }).catch(function () {});
-        else toast('Tekan lama gambar invoice lalu pilih Simpan gambar.', true);
-        return;
-      }
+      if (IS_HUAWEI) { huaweiViewer(inv.blob, inv.url, p.inv); return; } // khusus Huawei
       var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove();
     };
     $('#ivWa', w).onclick = function () {
       var file; try { file = new File([inv.blob], p.inv + '.png', { type: 'image/png' }); } catch (e) {}
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], text: msg }).catch(function () {}); return; }
-      if (IS_HUAWEI) { // khusus Huawei: simpan gambar invoice ke perangkat dulu, lalu buka WhatsApp untuk dilampirkan dari galeri
-        var saved = huaweiSave(inv.blob, p.inv);
-        toast(saved ? 'Gambar invoice disimpan. Di WhatsApp, ketuk 📎 > Galeri lalu pilih gambar invoice.' : 'Gambar belum bisa disimpan otomatis. Tekan lama gambar invoice > Simpan gambar, lalu lampirkan di WhatsApp.', !saved);
-        setTimeout(function () { openWA(wl + '?text=' + encodeURIComponent(msg)); }, 1200);
+      if (IS_HUAWEI) { // khusus Huawei: tampilkan gambar untuk disimpan, WhatsApp dibuka lewat tombol terpisah
+        huaweiViewer(inv.blob, inv.url, p.inv, wl + '?text=' + encodeURIComponent(msg));
         return;
       }
       var done = copyImg(); openWA(wl + '?text=' + encodeURIComponent(msg));
