@@ -1377,17 +1377,17 @@
     var inv = await drawInvoice(p), body = $('#mBody', w); if (!body) return;
     var pat = findPatient(p.rm) || {}, wl = waLink(pat.wa);
     var msg = (p.tipe === 'refund' ? 'Bukti refund ' : 'Invoice ') + p.inv + ' - Sentara Akupunktur\nPasien: ' + (pat.nama || p.rm) + '\n' + (p.tipe === 'refund' ? 'Refund: ' + rp(p.jumlah) : 'Total tagihan: ' + rp(p.tagihan) + '\nDibayar: ' + rp(inv.paid) + (inv.sisa > 0 ? '\nSisa: ' + rp(inv.sisa) : '\nStatus: LUNAS')) + '\nTerima kasih 🙏';
-    body.innerHTML = '<img class="invimg" src="' + inv.url + '" alt="Invoice ' + esc(p.inv) + '"><div class="inv-act"><button class="btn btn-soft" id="ivCopy">Salin gambar</button><button class="btn btn-grad" id="ivWa"' + (wl ? '' : ' disabled') + '>' + ic('phone') + ' Kirim WhatsApp</button><button class="btn btn-gray" id="ivDl">Unduh</button></div>' +
+    body.innerHTML = '<img class="invimg" src="' + inv.url + '" alt="Invoice ' + esc(p.inv) + '"><div class="inv-act"><button class="btn btn-soft" id="ivCopy">Salin gambar</button><button class="btn btn-grad" id="ivWa"' + (wl ? '' : ' disabled') + '>' + ic('phone') + ' Kirim WhatsApp</button><button class="btn btn-gray" id="ivDl">Simpan</button></div>' +
       (wl ? '' : '<p class="hint">Pasien belum memiliki nomor WhatsApp.</p>') + '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button></div>';
     var copyImg = function () {
       try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': inv.blob })]).then(function () { return true; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
     };
     $('#ivCopy', w).onclick = async function () {
       if (IS_HUAWEI) { huaweiViewer(inv.blob, inv.url, p.inv); return; } /* khusus Huawei: salin gambar tidak didukung */
-      toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Unduh.', false); };
+      toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Simpan.', false); };
     $('#ivDl', w).onclick = function () {
-      if (IS_HUAWEI) { huaweiViewer(inv.blob, inv.url, p.inv); return; } // khusus Huawei
-      var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove();
+      if (IS_HUAWEI) { huaweiSave(inv.blob, p.inv); toast('Menyimpan ' + p.inv + '.png…'); huaweiViewer(inv.blob, inv.url, p.inv); return; } // khusus Huawei: unduh .png lalu tampilkan cadangan simpan manual
+      var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove(); toast('Gambar ' + p.inv + '.png disimpan.');
     };
     $('#ivWa', w).onclick = function () {
       var file; try { file = new File([inv.blob], p.inv + '.png', { type: 'image/png' }); } catch (e) {}
@@ -1397,7 +1397,7 @@
         return;
       }
       var done = copyImg(); openWA(wl + '?text=' + encodeURIComponent(msg));
-      done.then(function (ok) { toast(ok ? 'Gambar disalin. Tempel (paste) di chat WhatsApp.' : 'Gambar belum bisa dilampirkan otomatis. Gunakan Unduh lalu kirim manual.', !ok); });
+      done.then(function (ok) { toast(ok ? 'Gambar disalin. Tempel (paste) di chat WhatsApp.' : 'Gambar belum bisa dilampirkan otomatis. Gunakan Simpan lalu kirim manual.', !ok); });
     };
   }
 

@@ -1,6 +1,6 @@
 // Service worker: menyimpan "kerangka" aplikasi agar terbuka cepat dan terdeteksi sebagai PWA.
 // Data pasien selalu diambil langsung dari server (tidak di-cache) agar tidak basi.
-const CACHE = 'sentara-v8';
+const CACHE = 'sentara-v9';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'logo.png', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'tcm-lidah.jpg', 'tcm-wuxing.jpg', 'tcm-food.jpg'];
 
 self.addEventListener('install', (e) => {
