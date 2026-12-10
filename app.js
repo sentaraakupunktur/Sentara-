@@ -1408,7 +1408,14 @@
       }
       toast((await copyImg()) ? 'Gambar invoice disalin. Tempel di chat.' : 'Gagal menyalin. Gunakan tombol Simpan.', false); };
     $('#ivDl', w).onclick = function () {
-      if (IS_HUAWEI) { huaweiSave(inv.blob, p.inv); toast('Menyimpan ' + p.inv + '.png…'); huaweiViewer(inv.blob, inv.url, p.inv); return; } // khusus Huawei: unduh .png lalu tampilkan cadangan simpan manual
+      if (IS_HUAWEI) { // khusus Huawei: simpan gambar ke Google Drive lalu buka tautan unduhannya
+        var sb = this; busy(sb, true, 'Menyimpan…');
+        api('inv.upload', { inv: p.inv, dataUrl: inv.url }).then(function (r) {
+          busy(sb, false); toast('Tersimpan di Google Drive (folder Sentara - Invoice). Membuka unduhan…');
+          setTimeout(function () { var wn = window.open(r.dl, '_blank'); if (!wn) window.location.href = r.dl; }, 700);
+        }).catch(function (er) { busy(sb, false); toast('Gagal menyimpan ke Drive: ' + er.message, true); huaweiViewer(inv.blob, inv.url, p.inv); });
+        return;
+      }
       var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove(); toast('Gambar ' + p.inv + '.png disimpan.');
     };
     $('#ivWa', w).onclick = function () {
