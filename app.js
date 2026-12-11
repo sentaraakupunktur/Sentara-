@@ -1,8 +1,16 @@
-/* Sentara Akupunktur - Frontend PWA (Tahap 1 - 4) */
+/* Manajemen Visit - Frontend PWA */
 (function () {
   'use strict';
 
-  var API = window.SENTARA_API_URL || '';
+  var CFG = window.APP_CONFIG || {};
+  var DB_Q = (function () { try { return new URLSearchParams(location.search).get('db') || ''; } catch (e) { return ''; } })();
+  var LOCK = !!CFG.kunciDb && /^https:/.test(CFG.apiUrl || '');   // database Sentara dikunci: layar "Hubungkan database" tidak dipakai
+  // migrasi sesi dari versi Sentara sebelumnya (login tidak perlu diulang)
+  try { if (!localStorage.getItem('mv_token') && localStorage.getItem('sentara_token')) { localStorage.setItem('mv_token', localStorage.getItem('sentara_token')); localStorage.setItem('mv_user', localStorage.getItem('sentara_user') || ''); } } catch (e) {}
+  var API = LOCK ? CFG.apiUrl : (function () { try { return localStorage.getItem('mv_api'); } catch (e) { return ''; } })() || (/^https:/.test(CFG.apiUrl || '') ? CFG.apiUrl : '');
+  if (!LOCK && DB_Q && /booking/.test(location.hash)) API = DB_Q;
+  var BRAND = CFG.nama || 'Klinik Akupunktur', BRAND_UP = BRAND.toUpperCase();
+  var TZL = CFG.zonaWaktu || 'WIB', LOGO = 'logo.png';
 
   /* ---------- util ---------- */
   var $ = function (s, el) { return (el || document).querySelector(s); };
@@ -16,9 +24,13 @@
     set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
     del: function (k) { try { localStorage.removeItem(k); } catch (e) {} }
   };
+  var jst = { get: function (k) { try { return JSON.parse(store.get(k) || 'null'); } catch (e) { return null; } }, set: function (k, v) { store.set(k, JSON.stringify(v)); } };
   var rp = function (n) { return 'Rp ' + Number(n || 0).toLocaleString('id-ID'); };
 
   var ICONS = {
+    pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    box: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
+    coin: '<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.6-.8-1.6-1.2-2.8-1.2-1.7 0-2.8.8-2.8 2s1.2 1.7 2.8 2 2.8.8 2.8 2-1.1 2-2.8 2c-1.3 0-2.3-.5-2.9-1.3M12 6.5V8m0 8v1.5"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
     dots: '<circle class="f" cx="12" cy="5" r="1.8"/><circle class="f" cx="12" cy="12" r="1.8"/><circle class="f" cx="12" cy="19" r="1.8"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -59,25 +71,25 @@
 
   /* ---------- state ---------- */
   var state = {
-    token: store.get('sentara_token') || '',
+    token: store.get('mv_token') || '',
     user: null,
-    page: store.get('sentara_page') || 'dashboard',
+    page: store.get('mv_page') || 'dashboard',
     patients: null,
     q: '',
     status: 'all',
     loginMsg: ''
   };
-  try { state.user = JSON.parse(store.get('sentara_user') || 'null'); } catch (e) { state.user = null; }
+  try { state.user = JSON.parse(store.get('mv_user') || 'null'); } catch (e) { state.user = null; }
   if (!state.token) state.user = null;
 
   function saveSession() {
-    store.set('sentara_token', state.token);
-    store.set('sentara_user', JSON.stringify(state.user));
+    store.set('mv_token', state.token);
+    store.set('mv_user', JSON.stringify(state.user));
   }
 
   /* ---------- API ---------- */
   async function api(action, data) {
-    if (!API || API.indexOf('GANTI') === 0) throw new Error('URL Web App belum diisi pada file config.js.');
+    if (!API) throw new Error('Aplikasi belum terhubung ke database.');
     var res;
     try {
       // tanpa header khusus -> "simple request", tidak memicu preflight CORS pada Apps Script
@@ -147,8 +159,8 @@
   function renderLogin() {
     $('#app').innerHTML =
       '<div class="login-wrap"><div class="login-card">' +
-      '<img class="logo" src="logo.png" alt="Logo Sentara Akupunktur">' +
-      '<h1>SENTARA AKUPUNKTUR</h1>' +
+      '<img class="logo" src="' + esc(LOGO) + '" alt="Logo ' + esc(BRAND) + '">' +
+      '<h1>' + esc(BRAND_UP) + '</h1>' +
       '<p class="sub">Sistem Manajemen Visit &amp; Rekam Medis TCM</p>' +
       '<form id="lf" novalidate>' +
       '<label class="lb" for="lu">Username</label>' +
@@ -161,6 +173,8 @@
       '</form>' +
       '<div class="login-sep"></div>' +
       '<button class="link-green" id="lfb" type="button">' + ic('star') + ' Formulir Kritik &amp; Saran Pasien</button>' +
+      '<a class="link-green" href="' + esc(bookingUrl()) + '" style="margin-top:6px;text-decoration:none">' + ic('calendar') + ' Booking Terapi ke Rumah</a>' +
+      (LOCK ? '' : '<button class="link-green" id="lchg" type="button" style="margin-top:6px;color:var(--muted)">' + ic('file') + ' Ganti database</button>') +
       '</div></div>';
     state.loginMsg = '';
     $('#eye').onclick = function () {
@@ -169,6 +183,7 @@
       this.innerHTML = ic(show ? 'eyeoff' : 'eye');
     };
     $('#lfb').onclick = feedbackForm;
+    if ($('#lchg')) $('#lchg').onclick = changeDb;
     $('#lf').onsubmit = async function (ev) {
       ev.preventDefault();
       var u = $('#lu').value.trim(), p = $('#lp').value, b = $('#lbtn');
@@ -178,13 +193,13 @@
         var r = await api('login', { username: u, password: p });
         state.token = r.token; state.user = r.user; state.page = 'dashboard'; state.patients = null;
         saveSession(); render();
-      } catch (e) { busy(b, false); showErr('lerr', e.message); }
+      } catch (e) { busy(b, false); if (!LOCK && /Users" belum ada|Jalankan setup/.test(e.message)) return renderSetup(); showErr('lerr', e.message); }
     };
   }
 
   function doLogout(msg) {
     state.token = ''; state.user = null; state.patients = null;
-    store.del('sentara_token'); store.del('sentara_user');
+    store.del('mv_token'); store.del('mv_user');
     state.loginMsg = typeof msg === 'string' ? msg : '';
     closeModal(); closeMenu(); render();
   }
@@ -199,20 +214,24 @@
     layanan: ['Layanan & Paket', 'Harga layanan, paket, kuota sesi & masa berlaku'],
     bayar: ['Pembayaran', 'Transaksi, invoice, pengeluaran & rekap kas'],
     kritik: ['Kritik & Saran', 'Masukan dari pasien'],
+    booking: ['Booking Masuk', 'Permintaan jadwal dari pasien lewat link booking'],
+    followup: ['Follow-up Pasien', 'Pasien yang lama tidak terapi, sapa lewat WhatsApp'],
+    stok: ['Stok Alat & Bahan', 'Persediaan jarum, kapas, alat bekam & bahan lain'],
+    komisi: ['Komisi Terapis', 'Visit selesai, pendapatan & komisi per terapis'],
     laporan: ['Laporan Bulanan', 'Ringkasan klinik, ekspor Excel & PDF'],
     backup: ['Backup & Pemulihan', 'Cadangan data dan pemulihan data terhapus']
   };
   var SOON = [];
 
   function renderShell() {
-    var nav = [['dashboard', 'home', 'Dashboard'], ['pasien', 'users', 'Data Pasien'], ['rekam', 'clip', 'Rekam Medis'], ['kasus', 'book', 'Kasus'], ['jadwal', 'calendar', 'Jadwal Terapi'], ['layanan', 'pkg', 'Layanan & Paket'], ['bayar', 'card', 'Pembayaran'], ['kritik', 'msg', 'Kritik & Saran']].concat(state.user.role === 'admin' ? [['laporan', 'file', 'Laporan Bulanan'], ['backup', 'lock', 'Backup & Pemulihan']] : []).map(function (n) {
+    var nav = [['dashboard', 'home', 'Dashboard'], ['pasien', 'users', 'Data Pasien'], ['rekam', 'clip', 'Rekam Medis'], ['kasus', 'book', 'Kasus'], ['jadwal', 'calendar', 'Jadwal Terapi'], ['booking', 'calendar', 'Booking Masuk'], ['followup', 'phone', 'Follow-up Pasien'], ['layanan', 'pkg', 'Layanan & Paket'], ['bayar', 'card', 'Pembayaran'], ['stok', 'box', 'Stok Alat'], ['kritik', 'msg', 'Kritik & Saran']].concat(state.user.role === 'admin' ? [['komisi', 'coin', 'Komisi Terapis'], ['laporan', 'file', 'Laporan Bulanan'], ['backup', 'lock', 'Backup & Pemulihan']] : []).map(function (n) {
       return '<button class="nav" data-nav="' + n[0] + '">' + ic(n[1]) + n[2] + '</button>';
     }).join('') + SOON.map(function (n) {
       return '<button class="nav dis" data-soon>' + ic(n[0]) + n[1] + '<small>Segera</small></button>';
     }).join('');
     $('#app').innerHTML =
       '<div class="scrim" id="scrim"></div>' +
-      '<aside class="drawer" id="drawer"><div class="brand"><img src="logo.png" alt=""><div><b>Sentara</b><span>Akupunktur</span></div></div>' + nav +
+      '<aside class="drawer" id="drawer"><div class="brand"><img src="' + esc(LOGO) + '" alt=""><div><b>' + esc(CFG.namaBaris1 || BRAND) + '</b><span>' + esc(CFG.namaBaris2 || '') + '</span></div></div>' + nav +
       '<div class="who"><b id="whoN"></b><span id="whoR"></span></div></aside>' +
       '<header class="top"><button class="icon-btn" id="btnMenu" aria-label="Menu">' + ic('menu') + '</button>' +
       '<div class="ttl"><h2 id="ttl"></h2><p id="sub"></p></div>' +
@@ -232,20 +251,21 @@
       else if (e.target.closest('[data-soon]')) toast('Modul ini dibuat pada tahap berikutnya.');
     });
     $('#btnForm').onclick = feedbackForm;
+    pollBooking(); clearInterval(state.bkTimer); state.bkTimer = setInterval(pollBooking, 120000);
     $('#btnDots').onclick = function (e) { e.stopPropagation(); toggleMenu(this); };
     loadPage();
   }
 
-  function go(p) { staleCheck(); state.page = p; store.set('sentara_page', p); loadPage(); }
+  function go(p) { staleCheck(); state.page = p; store.set('mv_page', p); loadPage(); }
 
   function loadPage() {
-    if (!PAGES[state.page] || (/^(laporan|backup)$/.test(state.page) && state.user.role !== 'admin')) state.page = 'dashboard';
+    if (!PAGES[state.page] || (/^(laporan|backup|komisi)$/.test(state.page) && state.user.role !== 'admin')) state.page = 'dashboard';
     $('#ttl').textContent = PAGES[state.page][0];
     $('#sub').textContent = PAGES[state.page][1];
     $('#btnForm').classList.toggle('hidden', state.page !== 'pasien');
     document.querySelectorAll('.nav[data-nav]').forEach(function (b) { b.classList.toggle('on', b.dataset.nav === state.page); });
     window.scrollTo(0, 0);
-    ({ pasien: pagePasien, rekam: pageRekam, kasus: pageKasus, jadwal: pageJadwal, layanan: pageLP, bayar: pageBayar, kritik: pageKritik, laporan: pageLaporan, backup: pageBackup }[state.page] || pageDashboard)();
+    ({ pasien: pagePasien, rekam: pageRekam, kasus: pageKasus, jadwal: pageJadwal, layanan: pageLP, bayar: pageBayar, kritik: pageKritik, stok: pageStok, komisi: pageKomisi, booking: pageBooking, followup: pageFollowup, laporan: pageLaporan, backup: pageBackup }[state.page] || pageDashboard)();
   }
 
   /* ---------- menu titik tiga ---------- */
@@ -258,8 +278,8 @@
       ['profil', 'user', 'Profil & Password'],
       ['refresh', 'activity', 'Muat Ulang Data']
     ];
-    if (admin) items.push(['hr'], ['users', 'users', 'Pengguna & Hak Akses'], ['loglogin', 'clock', 'Riwayat Login'], ['logubah', 'file', 'Riwayat Perubahan Data']);
-    items.push(['hr'], ['logout', 'logout', 'Keluar']);
+    if (admin) items.push(['hr'], ['setelan', 'star', 'Pengaturan Klinik'], ['users', 'users', 'Pengguna & Hak Akses'], ['loglogin', 'clock', 'Riwayat Login'], ['logubah', 'file', 'Riwayat Perubahan Data']);
+    items.push(['hr']); if (!LOCK) items.push(['gantidb', 'file', 'Ganti database']); items.push(['logout', 'logout', 'Keluar']);
     var m = document.createElement('div');
     m.className = 'menu';
     m.innerHTML = items.map(function (i) {
@@ -271,7 +291,7 @@
     m.onclick = function (e) {
       var b = e.target.closest('[data-m]'); if (!b) return;
       closeMenu();
-      ({ form: feedbackForm, profil: profileForm, refresh: refreshAll, users: usersModal, loglogin: function () { logsModal('login'); }, logubah: function () { logsModal('ubah'); }, logout: doLogout })[b.dataset.m]();
+      ({ form: feedbackForm, profil: profileForm, refresh: refreshAll, setelan: settingsModal, gantidb: changeDb, users: usersModal, loglogin: function () { logsModal('login'); }, logubah: function () { logsModal('ubah'); }, logout: doLogout })[b.dataset.m]();
     };
     document.body.appendChild(m);
   }
@@ -482,6 +502,7 @@
 
   function patientDetail(p) {
     var wl = waLink(p.wa);
+    setTimeout(function () { var j = $('#pJarak'); if (j) j.onclick = function () { jarakModal(p); }; }, 0);
     var w = openModal('Detail Pasien',
       '<dl class="kv">' +
       '<dt>No. RM</dt><dd>' + esc(p.rm) + '</dd><dt>Nama</dt><dd>' + esc(p.nama) + '</dd>' +
@@ -489,7 +510,8 @@
       '<dt>WhatsApp</dt><dd>' + (wl ? '<a class="wa" style="color:var(--green-d)" target="_blank" rel="noopener" href="' + wl + '">' + esc(p.wa) + '</a>' : '-') + '</dd>' +
       '<dt>Alamat</dt><dd>' + esc(p.alamat || '-') + '</dd><dt>Pekerjaan</dt><dd>' + esc(p.pekerjaan || '-') + '</dd>' +
       '<dt>Status</dt><dd>' + (p.aktif ? 'Aktif' : 'Tidak aktif') + '</dd></dl>' +
-      '<div class="tabs"><button class="on" data-t="rm">Riwayat Rekam Medis</button><button data-t="pay">Riwayat Pembayaran</button></div>' +
+      (p.alamat ? '<div class="bc-tools" style="margin:2px 0 12px"><a class="btn btn-soft btn-sm" target="_blank" rel="noopener" href="' + esc(mapsLink(p.alamat)) + '">' + ic('pin') + ' Rute & estimasi di Maps</a><button class="btn btn-gray btn-sm" id="pJarak">Hitung jarak & transport</button></div>' : '') +
+      '<div class="tabs"><button class="on" data-t="rm">Riwayat Rekam Medis</button><button data-t="prog">Progres Nyeri</button><button data-t="pay">Riwayat Pembayaran</button></div>' +
       '<div id="tabBody" style="padding:6px 0"></div>' +
       '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button><button class="btn btn-soft" id="dEdit">' + ic('pencil') + ' Edit</button></div>', { wide: true });
     var set = async function (t) {
@@ -510,6 +532,7 @@
           return;
         }
         var rs = state.records.filter(function (r) { return r.rm === p.rm; }).sort(function (a, b) { return a.tanggal < b.tanggal ? 1 : -1; });
+        if (t === 'prog') { tb.innerHTML = progresChart(rs); return; }
         if (!rs.length) { tb.innerHTML = '<div class="empty" style="padding:18px 8px">Belum ada rekam medis untuk pasien ini.</div>'; return; }
         tb.innerHTML = '<p class="hint" style="margin:0 0 8px">' + rs.length + ' tindakan. Ketuk untuk melihat detail.</p>' + rs.map(function (r) {
           return '<div class="card jitem" data-rid="' + esc(r.id) + '" style="cursor:pointer;margin-bottom:8px"><div class="jt"><b>' + fmtTgl(r.tanggal) + '</b>' + stChip(r.status) + '</div>' +
@@ -551,7 +574,7 @@
   function feedbackForm() {
     var rating = 0;
     var w = openModal('Kritik & Saran',
-      '<p style="margin:0 0 14px;color:var(--muted);text-align:center">Bagaimana pengalaman Anda di Sentara Akupunktur?</p>' +
+      '<p style="margin:0 0 14px;color:var(--muted);text-align:center">Bagaimana pengalaman Anda di ' + esc(BRAND) + '?</p>' +
       '<form id="ff" novalidate><div class="stars" id="stars">' +
       [1, 2, 3, 4, 5].map(function (n) { return '<button type="button" data-n="' + n + '" aria-label="' + n + ' bintang">' + ic('star') + '</button>'; }).join('') + '</div>' +
       '<div class="f-row"><label>Nama (boleh dikosongkan)</label><input class="inp" name="nama" autocomplete="off"></div>' +
@@ -725,6 +748,7 @@
     Array.prototype.forEach.call(form.elements, function (el) {
       if (!el.name || el.type === 'file' || el.type === 'button' || el.type === 'submit') return;
       if (el.type === 'checkbox') { o[el.name] = o[el.name] || []; if (el.checked) o[el.name].push(el.value); }
+      else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; else if (!(el.name in o)) o[el.name] = ''; }
       else o[el.name] = el.value;
     });
     return o;
@@ -810,7 +834,7 @@
     r = r || {};
     var edit = !!r.id, v = $('#view');
     v.innerHTML = '<div class="empty">Memuat formulir…</div>';
-    try { await Promise.all([ensure('patients', 'patients.list'), ensure('kasus', 'kasus.list'), ensure('layanan', 'layanan.list')]); }
+    try { await Promise.all([ensure('patients', 'patients.list'), ensure('kasus', 'kasus.list'), ensure('layanan', 'layanan.list'), ensureSoft('stok', 'stok.list'), ensureSoft('terapis', 'terapis.list')]); }
     catch (e) { return loadErr(v, e.message, function () { recForm(r); }); }
     var pat = r.rm ? findPatient(r.rm) : null;
     var layOn = (r.layanan || []).map(function (l) { return l.id; });
@@ -843,9 +867,26 @@
         '<div id="haidBox"' + (pat && pat.jk === 'L' ? ' class="hidden"' : '') + '>' + fA('haid', 'Siklus menstruasi (jika relevan)', r.haid) + '</div>' + fA('nyeri', 'Lokasi dan karakter nyeri', r.nyeri)) +
       det('8. Manifestasi Klinis (centang bila ADA)', man) +
       det('9. Kesimpulan TCM', '<div class="helprow"><button type="button" class="btn btn-soft btn-sm" id="fillK">Isi sindrom, titik & saran dari data kasus</button></div>' + fA('sindrom', 'Sindrom', r.sindrom) + fA('prinsip', 'Prinsip terapi', r.prinsip) + fA('titik', 'Titik', r.titik), true) +
+      det('10. Evaluasi Nyeri', '<div class="f-row"><label>Skala nyeri SEBELUM terapi</label>' + vasPick('vasSbl', r.vasSbl) + '</div><div class="f-row"><label>Skala nyeri SESUDAH terapi</label>' + vasPick('vasSdh', r.vasSdh) + '</div><p class="hint" style="margin:0">Tanyakan ke pasien: "Dari 0 sampai 10, seberapa nyeri yang dirasakan?" Hasilnya tampil sebagai grafik di Data Pasien.</p>', true) +
+      det('11. Body Chart (lokasi nyeri & titik)', '<div id="bcBox"></div>', true) +
+      det('12. Persetujuan Tindakan', '<div class="consent">Saya telah mendapat penjelasan mengenai tindakan terapi yang akan dilakukan, termasuk manfaat dan kemungkinan efek sampingnya (misalnya memar, nyeri ringan, atau pusing), dan saya <b>menyetujui</b> tindakan tersebut.</div>' +
+        '<div class="chips" style="margin:10px 0"><label><input type="checkbox" name="setuju" value="ya"' + (r.setuju ? ' checked' : '') + '><span>✓ Pasien / wali menyetujui</span></label></div>' +
+        grid('f-2', [fT('ttdNama', 'Nama yang menandatangani', r.ttdNama, 'Nama pasien / wali'), fT('ttdHub', 'Hubungan dengan pasien', r.ttdHub, 'Pasien sendiri / suami / anak')]) +
+        '<div class="f-row"><label>Tanda tangan</label>' + (r.ttd ? '<div id="sigOld" class="bc-tools"><span class="chip on">Sudah ditandatangani' + (r.ttdWaktu ? ' • ' + fmtTgl(r.ttdWaktu) : '') + '</span><button type="button" class="btn btn-sm btn-soft" id="sigSee">Lihat</button><button type="button" class="btn btn-sm btn-gray" id="sigNew">Tanda tangan ulang</button></div>' : '') +
+        '<div id="sigBox"' + (r.ttd ? ' class="hidden"' : '') + '></div></div>', true) +
+      det('13. Terapis & Bahan Terpakai', bahanSection(r), true) +
       '<div class="err hidden" id="rfErr"></div><div class="savebar"><button type="button" class="btn btn-gray" id="rCancel">Batal</button><button class="btn btn-grad" type="submit">Simpan Tindakan</button></div></form>';
 
     var form = $('#rf'), newFoto = null, delFoto = false;
+    var marks = (Array.isArray(r.body) ? r.body : []).map(function (p) { return { x: +p.x, y: +p.y, k: p.k === 't' ? 't' : 'n' }; });
+    bodyEditor($('#bcBox'), marks);
+    bahanBind(form);
+    var sig = null, sigBox = $('#sigBox');
+    if (!r.ttd) sig = sigPad(sigBox);
+    else {
+      $('#sigNew').onclick = function () { sigBox.classList.remove('hidden'); sig = sigPad(sigBox); $('#sigOld').remove(); };
+      $('#sigSee').onclick = async function () { busy(this, true, 'Memuat…'); try { var f = await api('rm.foto.get', { id: r.ttd }); this.outerHTML = '<img src="' + f.dataUrl + '" alt="Tanda tangan" class="sig-img">'; } catch (e) { busy(this, false); toast(e.message, true); } };
+    }
     var back = function () { pageRekam(); window.scrollTo(0, 0); };
     $('#rBack').onclick = back; $('#rCancel').onclick = back;
     form.addEventListener('click', function (e) { var h = e.target.closest('[data-help]'); if (h) helpModal(h.dataset.help); });
@@ -879,14 +920,752 @@
       o.id = r.id || ''; o.rm = pp.rm; o.status = r.status || 'terjadwal';
       o.layanan = state.layanan.filter(function (x) { return (o.layanan || []).indexOf(x.id) > -1; }).map(function (x) { return { id: x.id, nama: x.nama, harga: x.harga, sesi: x.sesi }; });
       o.foto = delFoto ? '' : (r.foto || '');
+      o.setuju = (o.setuju || []).length > 0;
+      o.body = marks.slice();
+      o.bahan = bahanRead(form); o.terapis = $('#rfTer') ? $('#rfTer').value : (r.terapis || '');
+      if (!$('#rfTer') || !(state.stok || []).length) { if (r.bahan && !(state.stok || []).length) o.bahan = r.bahan; }
+      o.ttd = r.ttd || ''; o.ttdWaktu = r.ttdWaktu || '';
+      var sigNew = sig && sig.used();
+      if (sigNew && !o.setuju) return showErr('rfErr', 'Centang "Pasien / wali menyetujui" sebelum menyimpan tanda tangan.');
+      if (sigNew && !String(o.ttdNama || '').trim()) return showErr('rfErr', 'Isi nama yang menandatangani.');
       showErr('rfErr', ''); busy(btn, true, 'Menyimpan…');
       try {
         if (newFoto) { var u = await api('rm.foto.upload', { dataUrl: newFoto }); o.foto = u.id; }
+        if (sigNew) { var t = await api('rm.foto.upload', { dataUrl: sig.data() }); o.ttd = t.id; o.ttdWaktu = nowLocal(); }
         var saved = await api('rm.save', o);
         upsert(state.records, saved, 'id'); toast(edit ? 'Rekam medis diperbarui.' : 'Rekam medis tersimpan.'); back();
       } catch (er) { busy(btn, false); showErr('rfErr', er.message); }
     };
     window.scrollTo(0, 0);
+  }
+
+  /* ---- PAKET B: skala nyeri, body chart, persetujuan tindakan, grafik progres ---- */
+  var VAS_COL = ['#12A05C', '#3DAA55', '#69B44D', '#94BD45', '#BFC63D', '#E3C235', '#E8A92E', '#E38F28', '#DD7322', '#D6581C', '#D03C16'];
+  var VAS_TXT = function (n) { n = +n; return n === 0 ? 'Tidak nyeri' : n <= 3 ? 'Ringan' : n <= 6 ? 'Sedang' : 'Berat'; };
+  function hasVas(v) { return v !== undefined && v !== null && String(v) !== ''; }
+  function vasPick(name, val) {
+    var o = '';
+    for (var i = 0; i <= 10; i++) o += '<label><input type="radio" name="' + name + '" value="' + i + '"' + (hasVas(val) && +val === i ? ' checked' : '') + '><span style="--c:' + VAS_COL[i] + '">' + i + '</span></label>';
+    return '<div class="vas">' + o + '</div><div class="vas-l"><span>0 Tidak nyeri</span><span>10 Sangat nyeri</span></div>';
+  }
+  function vasBadge(v) { return hasVas(v) ? '<span class="vas-b" style="background:' + VAS_COL[+v] + '">' + (+v) + '</span> ' + VAS_TXT(v) : '-'; }
+
+  var BODY_FIG = '<circle cx="60" cy="24" r="15"/><path d="M53 37h14v8H53z"/>' +
+    '<path d="M42 44Q60 38 78 44L84 50Q86 90 80 120L82 132Q60 138 38 132L40 120Q34 90 36 50Z"/>' +
+    '<path d="M36 50Q26 56 24 90L20 128Q18 135 24 135L28 128 32 92Q34 76 38 70Z"/><path d="M84 50Q94 56 96 90L100 128Q102 135 96 135L92 128 88 92Q86 76 82 70Z"/>' +
+    '<path d="M40 130L42 190 44 232Q44 239 52 239L57 236 58 190 60 142 62 190 63 236 68 239Q76 239 76 232L78 190 80 130Z"/>';
+  function bodySvg(marks, id) {
+    var m = (marks || []).map(function (p, i) {
+      var t = p.k === 't';
+      return '<circle data-i="' + i + '" cx="' + p.x + '" cy="' + p.y + '" r="' + (t ? 3.6 : 4.6) + '" fill="' + (t ? '#1F6F9A' : '#D64545') + '" stroke="#fff" stroke-width="1.4"' + (t ? '' : ' fill-opacity=".85"') + '/>';
+    }).join('');
+    return '<svg ' + (id ? 'id="' + id + '" ' : '') + 'class="bchart" viewBox="0 0 240 256" role="img" aria-label="Body chart depan dan belakang">' +
+      '<g class="fig">' + BODY_FIG + '</g><g class="fig" transform="translate(120 0)">' + BODY_FIG + '<path class="spine" d="M60 44V128"/></g>' +
+      '<text x="60" y="252">Depan</text><text x="180" y="252">Belakang</text>' + m + '</svg>';
+  }
+  function bodyLegend(marks) {
+    var n = (marks || []).filter(function (p) { return p.k !== 't'; }).length, t = (marks || []).length - n;
+    return '<div class="bc-leg"><span><i style="background:#D64545"></i>Area nyeri (' + n + ')</span><span><i style="background:#1F6F9A"></i>Titik dipakai (' + t + ')</span></div>';
+  }
+  function bodyEditor(box, marks) {
+    var mode = 'n';
+    var draw = function () {
+      box.innerHTML = '<div class="bc-tools"><button type="button" class="btn btn-sm ' + (mode === 'n' ? 'btn-red' : 'btn-gray') + '" data-m="n">● Area nyeri</button>' +
+        '<button type="button" class="btn btn-sm ' + (mode === 't' ? 'btn-grad' : 'btn-gray') + '" data-m="t">● Titik</button>' +
+        '<button type="button" class="btn btn-sm btn-gray" data-m="undo">Batal</button><button type="button" class="btn btn-sm btn-gray" data-m="clear">Hapus semua</button></div>' +
+        bodySvg(marks, 'bcEdit') + bodyLegend(marks) + '<p class="hint" style="margin:4px 0 0">Pilih jenis tanda, lalu ketuk gambar. Ketuk tanda yang sudah ada untuk menghapusnya.</p>';
+    };
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-m]');
+      if (b) {
+        var m = b.dataset.m;
+        if (m === 'undo') marks.pop(); else if (m === 'clear') { if (marks.length && confirm('Hapus semua tanda?')) marks.length = 0; } else mode = m;
+        return draw();
+      }
+      var svg = e.target.closest('svg'); if (!svg) return;
+      var c = e.target.closest('circle[data-i]');
+      if (c) { marks.splice(+c.dataset.i, 1); return draw(); }
+      var pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      var q = pt.matrixTransform(svg.getScreenCTM().inverse());
+      if (q.y > 242 || q.y < 4) return;
+      marks.push({ x: Math.round(q.x * 10) / 10, y: Math.round(q.y * 10) / 10, k: mode });
+      draw();
+    });
+    draw();
+  }
+  function sigPad(box) {
+    box.innerHTML = '<canvas class="sig" width="600" height="220" aria-label="Kolom tanda tangan"></canvas><div class="bc-tools" style="margin-top:6px"><button type="button" class="btn btn-sm btn-gray" data-sc>Ulangi tanda tangan</button></div>';
+    var cv = box.querySelector('canvas'), g = cv.getContext('2d'), down = false, used = false, last = null;
+    var clear = function () { g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.strokeStyle = '#CBD5E1'; g.lineWidth = 2; g.beginPath(); g.moveTo(30, 180); g.lineTo(570, 180); g.stroke(); used = false; };
+    var pos = function (e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+    cv.style.touchAction = 'none';
+    cv.addEventListener('pointerdown', function (e) { down = true; last = pos(e); try { cv.setPointerCapture(e.pointerId); } catch (x) {} });
+    cv.addEventListener('pointermove', function (e) {
+      if (!down) return; var p = pos(e);
+      g.strokeStyle = '#1B2B3C'; g.lineWidth = 3.2; g.lineCap = 'round'; g.lineJoin = 'round';
+      g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke(); last = p; used = true;
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { cv.addEventListener(t, function () { down = false; }); });
+    box.querySelector('[data-sc]').onclick = clear;
+    clear();
+    return { used: function () { return used; }, data: function () { return cv.toDataURL('image/jpeg', 0.8); } };
+  }
+  function progresChart(rs) {
+    var pts = rs.filter(function (r) { return hasVas(r.vasSbl) || hasVas(r.vasSdh); }).sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; });
+    if (!pts.length) return '<div class="empty" style="padding:18px 8px">Belum ada data skala nyeri. Isi bagian "Evaluasi Nyeri" saat menambah tindakan.</div>';
+    var W = 640, H = 260, L = 34, R = 28, T = 16, B = 46, n = pts.length;
+    var X = function (i) { return n === 1 ? (L + W - R) / 2 : L + i * (W - L - R) / (n - 1); }, Y = function (v) { return T + (10 - v) * (H - T - B) / 10; };
+    var grid = '';
+    [0, 2, 4, 6, 8, 10].forEach(function (v) { grid += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="gl"/><text x="' + (L - 8) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>'; });
+    var line = function (k, col) {
+      var d = '', dots = '';
+      pts.forEach(function (r, i) { if (!hasVas(r[k])) return; d += (d ? 'L' : 'M') + X(i) + ' ' + Y(+r[k]); dots += '<circle cx="' + X(i) + '" cy="' + Y(+r[k]) + '" r="4.5" fill="' + col + '"><title>' + fmtD(r.tanggal) + ': ' + r[k] + '</title></circle>'; });
+      return '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.5" stroke-linejoin="round"/>' + dots;
+    };
+    var step = Math.ceil(n / 6), lbl = '';
+    pts.forEach(function (r, i) { if (i % step === 0 || i === n - 1) lbl += '<text x="' + X(i) + '" y="' + (H - B + 18) + '" text-anchor="middle">' + esc(new Date(dayOf(r.tanggal) + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })) + '</text>'; });
+    var first = pts.filter(function (r) { return hasVas(r.vasSbl); })[0], lastR = pts.slice().reverse().filter(function (r) { return hasVas(r.vasSdh) || hasVas(r.vasSbl); })[0];
+    var lastV = lastR ? (hasVas(lastR.vasSdh) ? +lastR.vasSdh : +lastR.vasSbl) : null;
+    var drops = pts.filter(function (r) { return hasVas(r.vasSbl) && hasVas(r.vasSdh); }).map(function (r) { return r.vasSbl - r.vasSdh; });
+    var avg = drops.length ? Math.round(drops.reduce(function (s, x) { return s + x; }, 0) / drops.length * 10) / 10 : null;
+    var pct = first && lastV !== null && +first.vasSbl > 0 ? Math.round((+first.vasSbl - lastV) / +first.vasSbl * 100) : null;
+    return stats([['Nyeri awal', first ? first.vasSbl + '/10' : '-'], ['Nyeri terakhir', lastV !== null ? lastV + '/10' : '-', 'pos'], ['Turun per sesi', avg !== null ? avg : '-'], ['Perbaikan', pct !== null ? pct + '%' : '-', pct > 0 ? 'pos' : '']]) +
+      '<svg class="pchart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Grafik skala nyeri">' + grid + line('vasSbl', '#D64545') + line('vasSdh', '#12A05C') + lbl + '</svg>' +
+      '<div class="bc-leg"><span><i style="background:#D64545"></i>Sebelum terapi</span><span><i style="background:#12A05C"></i>Sesudah terapi</span></div>' +
+      '<p class="hint" style="margin:6px 0 0">' + n + ' sesi tercatat. Grafik ini bisa ditunjukkan ke pasien untuk melihat perkembangannya.</p>';
+  }
+
+  /* ================= PAKET A: rute, jarak, stok alat, komisi terapis ================= */
+  state.stok = null; state.terapis = null; state.komisi = null; state.km = nowLocal().slice(0, 7);
+  async function ensureSoft(key, action) { try { return await ensure(key, action); } catch (e) { state[key] = state[key] || []; return state[key]; } }
+  function mapsLink(alamat) { return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(alamat); }
+  function routeLink(list) {
+    var a = list.slice(0, 10), dest = a.pop();
+    return 'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' + encodeURIComponent(dest) + (a.length ? '&waypoints=' + encodeURIComponent(a.join('|')) : '');
+  }
+  function terapisName(u) { var t = (state.terapis || []).filter(function (x) { return x.username === u; })[0]; return t ? t.nama : (u || ''); }
+  function transportFor(km) {
+    var best = null;
+    (state.layanan || []).filter(function (l) { return l.jenis === 'transport' && l.aktif; }).forEach(function (l) {
+      var m = /(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*km/i.exec(l.nama), g = />\s*(\d+(?:[.,]\d+)?)\s*km/i.exec(l.nama);
+      if (m && km >= parseFloat(m[1].replace(',', '.')) && km <= parseFloat(m[2].replace(',', '.')) + 0.99) best = l;
+      else if (g && km > parseFloat(g[1].replace(',', '.')) && !best) best = l;
+    });
+    return best;
+  }
+  async function jarakModal(p) {
+    var w = openModal('Jarak ke Rumah Pasien', '<p style="margin:0 0 6px"><b>' + esc(p.nama) + '</b></p><p class="mut" style="margin:0 0 12px">' + esc(p.alamat || '-') + '</p><div id="jkRes" class="empty" style="padding:14px">Menghitung jarak…</div>' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button><a class="btn btn-grad" href="' + esc(mapsLink(p.alamat)) + '" target="_blank" rel="noopener">' + ic('pin') + ' Buka Maps</a></div>');
+    try {
+      await ensureSoft('layanan', 'layanan.list');
+      var j = await api('jarak.hitung', { alamat: p.alamat }), t = transportFor(j.km);
+      $('#jkRes', w).outerHTML = stats([['Jarak', j.km + ' km'], ['Waktu tempuh', '± ' + j.menit + ' menit']]) +
+        '<div class="card" style="padding:12px 14px;margin-top:8px">' + (t ? 'Biaya transport yang sesuai: <b>' + esc(t.nama) + '</b> (' + rp(t.harga) + ')' : 'Tidak ada tarif transport yang cocok. Atur nama tarif seperti "Transport 8-15 km" di menu Layanan.') + '</div>' +
+        (j.alamatTujuan ? '<p class="hint">Ditemukan di Maps: ' + esc(j.alamatTujuan) + '</p>' : '');
+    } catch (e) { var el = $('#jkRes', w); if (el) el.innerHTML = esc(e.message); }
+  }
+
+  /* ---- bagian formulir tindakan: terapis & bahan terpakai ---- */
+  function bahanSection(r) {
+    var tl = state.terapis || [], cur = r.terapis || (r.id ? '' : state.user.username), used = {};
+    (r.bahan || []).forEach(function (b) { used[b.id] = b.jml; });
+    var opts = '<option value="">— Pilih terapis —</option>' + tl.map(function (t) { return '<option value="' + esc(t.username) + '"' + (t.username === cur ? ' selected' : '') + '>' + esc(t.nama) + '</option>'; }).join('');
+    if (cur && !tl.some(function (t) { return t.username === cur; })) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur) + '</option>';
+    var items = state.stok || [];
+    return '<div class="f-row"><label>Terapis yang menangani</label><select id="rfTer">' + opts + '</select></div>' +
+      (items.length ? '<div class="f-row"><label>Bahan terpakai (stok berkurang otomatis)</label><div class="bh">' + items.map(function (s) {
+        return '<label class="bh-i"><span>' + esc(s.nama) + '<small>sisa ' + s.stok + ' ' + esc(s.satuan) + '</small></span><input type="number" inputmode="numeric" min="0" step="1" data-bh="' + esc(s.id) + '" data-std="' + s.perSesi + '" value="' + (used[s.id] || '') + '" placeholder="0"></label>';
+      }).join('') + '</div><button type="button" class="btn btn-sm btn-soft" id="bhStd" style="margin-top:8px">Isi jumlah standar per sesi</button></div>' : '<p class="hint">Belum ada data stok alat. Admin bisa menambahkannya di menu Stok Alat.</p>');
+  }
+  function bahanBind(form) {
+    var b = $('#bhStd'); if (b) b.onclick = function () { form.querySelectorAll('[data-bh]').forEach(function (i) { if (!i.value && +i.dataset.std) i.value = i.dataset.std; }); };
+  }
+  function bahanRead(form) {
+    var out = [];
+    form.querySelectorAll('[data-bh]').forEach(function (i) { var n = Math.round(+i.value); if (n > 0) { var s = (state.stok || []).filter(function (x) { return x.id === i.dataset.bh; })[0]; out.push({ id: i.dataset.bh, nama: s ? s.nama : '', jml: n }); } });
+    return out;
+  }
+  function bahanDetail(r) {
+    var b = r.bahan || [];
+    return '<h4 class="dh">Terapis & bahan</h4><dl class="kv"><dt>Terapis</dt><dd>' + esc(terapisName(r.terapis) || '-') + '</dd><dt>Bahan</dt><dd>' +
+      (b.length ? b.map(function (x) { var s = (state.stok || []).filter(function (y) { return y.id === x.id; })[0]; return esc((s && s.nama) || x.nama || x.id) + ' × ' + x.jml; }).join('<br>') : '-') + '</dd></dl>';
+  }
+
+  /* ---- halaman Stok Alat ---- */
+  function pageStok() {
+    var v = $('#view'), admin = state.user.role === 'admin';
+    v.innerHTML = '<div class="card toolbar"><div class="search">' + ic('search') + '<input type="search" id="sq" placeholder="Cari alat / bahan…" aria-label="Cari stok" autocomplete="off"></div>' +
+      (admin ? '<button class="btn btn-grad" id="sadd">' + ic('plus') + ' Tambah Alat</button>' : '') + '<button class="btn btn-soft" id="slog">' + ic('clock') + ' Riwayat</button></div><div id="sroot"><div class="card empty">Memuat stok…</div></div>';
+    if (admin) $('#sadd').onclick = function () { stokForm(); };
+    $('#slog').onclick = function () { stokLogModal(); };
+    $('#sq').oninput = renderStok;
+    state.stok = null;
+    ensure('stok', 'stok.list').then(function () { if (state.page === 'stok') renderStok(); })
+      .catch(function (e) { if (state.page === 'stok' && $('#sroot')) loadErr($('#sroot'), e.message, pageStok); });
+  }
+  function renderStok() {
+    var root = $('#sroot'); if (!root || !state.stok) return;
+    var q = ($('#sq').value || '').toLowerCase(), admin = state.user.role === 'admin';
+    var L = state.stok.filter(function (s) { return !q || s.nama.toLowerCase().indexOf(q) >= 0; }).sort(function (a, b) { return (a.stok <= a.minimal ? 0 : 1) - (b.stok <= b.minimal ? 0 : 1) || a.nama.localeCompare(b.nama); });
+    var low = state.stok.filter(function (s) { return s.stok <= s.minimal; }).length;
+    root.innerHTML = stats([['Jenis alat/bahan', String(state.stok.length)], ['Perlu dibeli', String(low), low ? 'neg' : 'pos']]) +
+      (L.length ? L.map(function (s) {
+        var lw = s.stok <= s.minimal, pct = Math.max(4, Math.min(100, s.minimal ? s.stok / (s.minimal * 3) * 100 : 100));
+        return '<div class="card st-i' + (lw ? ' low' : '') + '" data-id="' + esc(s.id) + '"><div class="st-h"><b>' + esc(s.nama) + '</b>' + (lw ? '<span class="chip red">Perlu dibeli</span>' : '<span class="chip green">Aman</span>') + '</div>' +
+          '<div class="st-n"><b>' + s.stok + '</b> ' + esc(s.satuan) + '<span class="mut"> • minimal ' + s.minimal + (s.perSesi ? ' • standar ' + s.perSesi + '/sesi' : '') + '</span></div>' +
+          '<div class="st-bar"><i style="width:' + pct + '%"></i></div><div class="ja"><button class="btn btn-grad btn-sm" data-sa="in">' + ic('plus') + ' Barang masuk</button>' +
+          '<button class="btn btn-gray btn-sm" data-sa="log">Riwayat</button>' + (admin ? '<button class="btn btn-gray btn-sm" data-sa="edit">Edit</button><button class="btn btn-gray btn-sm" data-sa="del">Hapus</button>' : '') + '</div></div>';
+      }).join('') : '<div class="card empty">' + (state.stok.length ? 'Tidak ditemukan.' : 'Belum ada data stok.') + '</div>');
+    root.onclick = async function (e) {
+      var b = e.target.closest('[data-sa]'); if (!b) return;
+      var s = state.stok.filter(function (x) { return x.id === b.closest('.st-i').dataset.id; })[0]; if (!s) return;
+      var a = b.dataset.sa;
+      if (a === 'in') stokMasukModal(s); else if (a === 'log') stokLogModal(s); else if (a === 'edit') stokForm(s);
+      else if (a === 'del' && confirm('Hapus "' + s.nama + '" dari daftar stok?')) {
+        try { await api('stok.delete', { id: s.id }); state.stok = state.stok.filter(function (x) { return x.id !== s.id; }); renderStok(); toast('Dihapus.'); } catch (er) { toast(er.message, true); }
+      }
+    };
+  }
+  function stokForm(s) {
+    s = s || {};
+    var w = openModal(s.id ? 'Edit Alat / Bahan' : 'Tambah Alat / Bahan', '<form id="sf">' + fT('nama', 'Nama alat / bahan', s.nama, 'Contoh: Jarum akupunktur 0.25x25') +
+      grid('f-2', [fT('satuan', 'Satuan', s.satuan || 'pcs', 'pcs / box / pasang'), s.id ? '<div class="f-row"><label>Stok sekarang</label><input value="' + s.stok + '" disabled></div>' : '<div class="f-row"><label>Stok awal</label><input type="number" name="stok" min="0" value="0"></div>']) +
+      grid('f-2', ['<div class="f-row"><label>Batas minimal (peringatan)</label><input type="number" name="minimal" min="0" value="' + (s.minimal || 0) + '"></div>', '<div class="f-row"><label>Standar pemakaian per sesi</label><input type="number" name="perSesi" min="0" value="' + (s.perSesi || 0) + '"></div>']) +
+      '<div class="err hidden" id="sfErr"></div><div class="m-actions"><button type="button" class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="sfOk">Simpan</button></div></form>');
+    $('#sf', w).onsubmit = async function (e) {
+      e.preventDefault(); var f = this, o = { id: s.id, nama: f.nama.value, satuan: f.satuan.value, minimal: f.minimal.value, perSesi: f.perSesi.value, stok: f.stok ? f.stok.value : 0 };
+      busy($('#sfOk', w), true, 'Menyimpan…');
+      try { await api('stok.save', o); state.stok = null; closeModal(); toast('Tersimpan.'); pageStok(); } catch (er) { busy($('#sfOk', w), false); showErr('sfErr', er.message); }
+    };
+  }
+  function stokMasukModal(s) {
+    var w = openModal('Barang Masuk / Koreksi', '<p style="margin:0 0 10px"><b>' + esc(s.nama) + '</b> • stok sekarang ' + s.stok + ' ' + esc(s.satuan) + '</p>' +
+      '<div class="f-row"><label>Jumlah (isi minus untuk koreksi, misal -5)</label><input type="number" id="smJ" inputmode="numeric" step="1"></div>' +
+      '<div class="f-row"><label>Keterangan</label><input id="smK" placeholder="Beli di toko alat kesehatan"></div><div class="err hidden" id="smErr"></div>' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="smOk">Simpan</button></div>');
+    $('#smJ', w).focus();
+    $('#smOk', w).onclick = async function () {
+      busy(this, true, 'Menyimpan…');
+      try { var r = await api('stok.masuk', { id: s.id, jumlah: $('#smJ', w).value, ket: $('#smK', w).value }); Object.assign(s, r); closeModal(); toast('Stok ' + s.nama + ' sekarang ' + r.stok + '.'); renderStok(); }
+      catch (er) { busy(this, false); showErr('smErr', er.message); }
+    };
+  }
+  async function stokLogModal(s) {
+    var w = openModal('Riwayat Stok' + (s ? ' • ' + s.nama : ''), '<div id="slg" class="empty">Memuat…</div><div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button></div>');
+    try {
+      var L = await api('stok.log', { id: s ? s.id : '' });
+      $('#slg', w).outerHTML = L.length ? '<div class="slg">' + L.map(function (x) {
+        return '<div class="slg-i"><b class="' + (x.jumlah < 0 ? 'neg' : 'pos') + '">' + (x.jumlah > 0 ? '+' : '') + x.jumlah + '</b><div><span>' + (s ? '' : esc(x.nama) + ' • ') + esc(x.ket) + (x.rm ? ' • ' + esc(patName(x.rm)) : '') + '</span><small class="mut">' + esc(fmtTgl(x.waktu)) + ' • ' + esc(x.oleh || '-') + ' • sisa ' + x.sisa + '</small></div></div>';
+      }).join('') + '</div>' : '<div class="empty">Belum ada riwayat.</div>';
+    } catch (er) { var el = $('#slg', w); if (el) el.textContent = er.message; }
+  }
+
+  /* ---- halaman Komisi Terapis (admin) ---- */
+  function pageKomisi() {
+    var v = $('#view');
+    v.innerHTML = '<div class="card toolbar jbar"><button class="btn btn-gray btn-sm" data-km="-1" aria-label="Bulan sebelumnya">‹</button><b class="mtitle" id="kmT"></b><button class="btn btn-gray btn-sm" data-km="1" aria-label="Bulan berikutnya">›</button></div><div id="kroot"><div class="card empty">Menghitung komisi…</div></div>';
+    v.querySelectorAll('[data-km]').forEach(function (b) { b.onclick = function () { var p = state.km.split('-'), d = new Date(+p[0], +p[1] - 1 + +b.dataset.km, 1); state.km = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); renderKomisi(); }; });
+    state.komisi = null;
+    Promise.all([ensure('records', 'rm.list'), ensure('pay', 'pay.list'), ensure('paket', 'paket.list'), ensure('patients', 'patients.list'), ensure('komisi', 'komisi.list')])
+      .then(function () { if (state.page === 'komisi') renderKomisi(); })
+      .catch(function (e) { if (state.page === 'komisi' && $('#kroot')) loadErr($('#kroot'), e.message, pageKomisi); });
+  }
+  function komisiCalc(month) {
+    var paid = {}, pkSesi = {};
+    (state.pay || []).forEach(function (p) { if (!p.rmdId) return; paid[p.rmdId] = (paid[p.rmdId] || 0) + (p.tipe === 'refund' ? -p.jumlah : p.jumlah); });
+    (state.paket || []).forEach(function (k) { var per = k.total ? k.harga / k.total : 0; (k.riwayat || []).forEach(function (u) { pkSesi[u.rmdId] = (pkSesi[u.rmdId] || 0) + per; }); });
+    var by = {};
+    (state.records || []).forEach(function (r) {
+      if (r.status !== 'selesai' || dayOf(r.tanggal).slice(0, 7) !== month) return;
+      var k = r.terapis || '', g = by[k] = by[k] || { visit: 0, pend: 0, list: [] };
+      var pend = Math.round((paid[r.id] || 0) + (pkSesi[r.id] || 0));
+      g.visit++; g.pend += pend; g.list.push({ r: r, pend: pend });
+    });
+    return by;
+  }
+  function renderKomisi() {
+    var root = $('#kroot'); if (!root || !state.komisi) return;
+    var p = state.km.split('-'); $('#kmT').textContent = BLN[+p[1] - 1] + ' ' + p[0];
+    var by = komisiCalc(state.km), tot = 0, totV = 0;
+    var rows = state.komisi.filter(function (u) { return u.aktif || by[u.username]; }).map(function (u) {
+      var g = by[u.username] || { visit: 0, pend: 0, list: [] };
+      var kom = u.tipe === 'rp' ? u.nilai * g.visit : Math.round(g.pend * u.nilai / 100);
+      tot += kom; totV += g.visit;
+      return '<div class="card km-i" data-u="' + esc(u.username) + '"><div class="st-h"><b>' + esc(u.nama) + '</b><button class="btn btn-gray btn-sm" data-ka="set">Atur komisi</button></div>' +
+        '<div class="km-g"><span>Visit selesai<b>' + g.visit + '</b></span><span>Pendapatan<b>' + rp(g.pend) + '</b></span><span>Komisi<b class="pos">' + rp(kom) + '</b></span></div>' +
+        '<p class="hint" style="margin:6px 0 0">Aturan: ' + (u.nilai ? (u.tipe === 'rp' ? rp(u.nilai) + ' per visit selesai' : u.nilai + '% dari pendapatan tindakan') : 'belum diatur') + '</p>' +
+        (g.list.length ? '<details class="km-d"><summary>Rincian ' + g.list.length + ' visit</summary>' + g.list.sort(function (a, b) { return a.r.tanggal < b.r.tanggal ? -1 : 1; }).map(function (x) { return '<div class="km-r"><span>' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(patName(x.r.rm)) + '</span><b>' + rp(x.pend) + '</b></div>'; }).join('') + '</details>' : '') + '</div>';
+    }).join('');
+    var none = by[''];
+    root.innerHTML = stats([['Total visit selesai', String(totV + (none ? none.visit : 0))], ['Total komisi', rp(tot), 'pos']]) + rows +
+      (none ? '<div class="card empty" style="text-align:left">' + none.visit + ' visit selesai belum ada terapisnya. Buka Rekam Medis, edit tindakannya, lalu pilih terapis di bagian 13.</div>' : '') +
+      '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan, ditambah harga per sesi bila memakai paket.</p>';
+    root.onclick = function (e) {
+      var b = e.target.closest('[data-ka]'); if (!b) return;
+      var u = state.komisi.filter(function (x) { return x.username === b.closest('.km-i').dataset.u; })[0]; if (u) komisiForm(u);
+    };
+  }
+  function komisiForm(u) {
+    var w = openModal('Atur Komisi • ' + u.nama, '<div class="f-row"><label>Cara hitung</label><select id="kfT"><option value="persen"' + (u.tipe !== 'rp' ? ' selected' : '') + '>Persen dari pendapatan tindakan</option><option value="rp"' + (u.tipe === 'rp' ? ' selected' : '') + '>Nominal tetap per visit selesai</option></select></div>' +
+      '<div class="f-row"><label id="kfL">Nilai</label><input type="number" id="kfN" min="0" step="any" value="' + (u.nilai || '') + '"></div><div class="err hidden" id="kfErr"></div>' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="kfOk">Simpan</button></div>');
+    var lab = function () { $('#kfL', w).textContent = $('#kfT', w).value === 'rp' ? 'Nominal per visit (Rp)' : 'Persen (%)'; }; lab(); $('#kfT', w).onchange = lab;
+    $('#kfOk', w).onclick = async function () {
+      busy(this, true, 'Menyimpan…');
+      try { var r = await api('komisi.save', { username: u.username, tipe: $('#kfT', w).value, nilai: $('#kfN', w).value }); u.tipe = r.tipe; u.nilai = r.nilai; closeModal(); renderKomisi(); toast('Komisi diatur.'); }
+      catch (er) { busy(this, false); showErr('kfErr', er.message); }
+    };
+  }
+
+  /* ================= PAKET C & D: pengaturan klinik, booking online, follow-up, twibbon, data contoh ================= */
+  state.booking = null;
+  function shade(hex, f) { var n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; var m = function (c) { return Math.max(0, Math.min(255, Math.round(f < 0 ? c * (1 + f) : c + (255 - c) * f))); }; return '#' + ((1 << 24) + (m(r) << 16) + (m(g) << 8) + m(b)).toString(16).slice(1); }
+  function applyBrand(s) {
+    if (!s) return;
+    if (s.nama) { CFG.nama = s.nama; BRAND = s.nama; BRAND_UP = s.nama.toUpperCase(); }
+    if (s.baris1 || s.nama) CFG.namaBaris1 = s.baris1 || s.nama;
+    CFG.namaBaris2 = s.baris1 ? (s.baris2 || '') : (CFG.namaBaris2 || '');
+    if (s.tagline) CFG.tagline = s.tagline;
+    if (s.zona) { CFG.zonaWaktu = s.zona; TZL = s.zona; }
+    CFG.waKlinik = s.wa || CFG.waKlinik || '';
+    LOGO = s.logo || 'logo.png';
+    var c1 = /^#[0-9a-f]{6}$/i.test(s.warna1 || '') ? s.warna1 : null, c2 = /^#[0-9a-f]{6}$/i.test(s.warna2 || '') ? s.warna2 : null, st = document.documentElement.style;
+    if (c1) { st.setProperty('--blue', c1); st.setProperty('--blue-d', shade(c1, -0.2)); } else { st.removeProperty('--blue'); st.removeProperty('--blue-d'); }
+    if (c2) { st.setProperty('--green', c2); st.setProperty('--green-d', shade(c2, -0.2)); st.setProperty('--mint', shade(c2, 0.88)); } else { st.removeProperty('--green'); st.removeProperty('--green-d'); st.removeProperty('--mint'); }
+    if (c1 || c2) st.setProperty('--grad', 'linear-gradient(120deg,' + (c1 || '#1B6E96') + ' 0%,' + (c2 || '#0AA760') + ' 100%)'); else st.removeProperty('--grad');
+    var tc = document.querySelector('meta[name=theme-color]'); if (tc && c1) tc.setAttribute('content', c1);
+    document.title = BRAND;
+  }
+  function brandCol() { var cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--blue').trim() || '#1F6F9A', cs.getPropertyValue('--green').trim() || '#12A05C']; }
+  function loadBrand() {
+    applyBrand(jst.get('mv_brand'));
+    if (!API) return;
+    api('settings.get').then(function (s) {
+      var old = JSON.stringify(jst.get('mv_brand') || {}); jst.set('mv_brand', s); applyBrand(s);
+      if (old !== JSON.stringify(s) && !$('#modalWrap') && !$('#rf') && !$('#bkf')) { if (isBooking()) renderBooking(); else render(); }
+    }).catch(function () {});
+  }
+
+  /* ---- pengaturan klinik (admin) ---- */
+  function settingsModal() {
+    var s = jst.get('mv_brand') || {}, c = brandCol(), newLogo = null;
+    var w = openModal('Pengaturan Klinik', '<form id="psf">' +
+      fT('nama', 'Nama klinik (login, invoice, laporan, pesan WA)', s.nama || BRAND) +
+      grid('f-2', [fT('baris1', 'Nama di menu – baris tebal', s.baris1 || CFG.namaBaris1), fT('baris2', 'Nama di menu – baris kecil', s.baris2 || CFG.namaBaris2)]) +
+      fT('tagline', 'Tulisan kecil di invoice', s.tagline || CFG.tagline, 'Homecare Akupunktur & Bekam') +
+      grid('f-2', [fT('wa', 'WhatsApp klinik (untuk pasien booking)', s.wa || '', '0812…'), '<div class="f-row"><label>Zona waktu</label><select name="zona">' + ['WIB', 'WITA', 'WIT'].map(function (z) { return '<option' + ((s.zona || TZL) === z ? ' selected' : '') + '>' + z + '</option>'; }).join('') + '</select></div>']) +
+      fA('alamat', 'Alamat titik berangkat terapis (untuk hitung jarak)', s.alamat || '') +
+      '<div class="f-row"><label>Logo</label><div class="lg-row"><img id="psLogo" src="' + esc(LOGO) + '" alt="Logo"><label class="btn btn-soft btn-sm" for="psFile">Ganti logo</label><input type="file" accept="image/*" id="psFile" class="hidden"></div></div>' +
+      grid('f-2', ['<div class="f-row"><label>Warna utama</label><input type="color" name="warna1" class="clr" value="' + (s.warna1 || c[0]) + '"></div>', '<div class="f-row"><label>Warna kedua</label><input type="color" name="warna2" class="clr" value="' + (s.warna2 || c[1]) + '"></div>']) +
+      '<div class="chips" style="margin:4px 0 12px"><label><input type="checkbox" name="bookingAktif"' + (s.bookingAktif !== false ? ' checked' : '') + '><span>Booking online dibuka</span></label></div>' +
+      '<div class="card bk-link"><b>Link booking untuk pasien</b><span id="bkUrl">' + esc(bookingUrl()) + '</span><button type="button" class="btn btn-sm btn-soft" id="bkCopy">Salin link</button></div>' +
+      '<div class="err hidden" id="psErr"></div><div class="m-actions"><button type="button" class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="psOk">Simpan</button></div></form>' +
+      '<h4 class="dh" style="margin-top:22px">Data contoh</h4><p class="hint">Untuk mencoba aplikasi: menambahkan 3 pasien "(Contoh)" beserta jadwal, rekam medis, skala nyeri, dan pembayaran. Bisa dihapus lagi kapan saja.</p>' +
+      '<div class="bc-tools"><button class="btn btn-soft btn-sm" id="demoAdd">Isi data contoh</button><button class="btn btn-gray btn-sm" id="demoDel">Hapus data contoh</button></div>');
+    var f = $('#psf', w), prev = function () { applyBrand(Object.assign({}, s, { warna1: f.warna1.value, warna2: f.warna2.value, logo: newLogo || s.logo })); };
+    f.warna1.oninput = prev; f.warna2.oninput = prev;
+    $('#bkCopy', w).onclick = async function () { toast((await copyText(bookingUrl())) ? 'Link booking disalin.' : 'Gagal menyalin.', false); };
+    $('#psFile', w).onchange = function () {
+      var file = this.files[0]; if (!file) return;
+      var fr = new FileReader(); fr.onerror = function () { toast('Gagal membaca gambar.', true); };
+      fr.onload = function () { var im = new Image(); im.onerror = function () { toast('Format gambar tidak didukung. Pilih file JPG atau PNG.', true); };
+        im.onload = function () {
+          var k = Math.min(1, 400 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+          var g = cv.getContext('2d'); g.drawImage(im, 0, 0, cv.width, cv.height); newLogo = cv.toDataURL('image/png');
+          if (newLogo.length > 500000) { var c2 = document.createElement('canvas'); c2.width = cv.width; c2.height = cv.height; var g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, c2.width, c2.height); g2.drawImage(cv, 0, 0); newLogo = c2.toDataURL('image/jpeg', 0.88); }
+          $('#psLogo', w).src = newLogo; prev(); toast('Logo dipilih. Tekan Simpan untuk menerapkan.');
+        }; im.src = fr.result; }; fr.readAsDataURL(file);
+    };
+    w.addEventListener('click', function (e) { if (e.target.closest('[data-close]')) applyBrand(jst.get('mv_brand')); });
+    f.onsubmit = async function (e) {
+      e.preventDefault();
+      var o = { nama: f.nama.value, baris1: f.baris1.value, baris2: f.baris2.value, tagline: f.tagline.value, wa: f.wa.value, zona: f.zona.value, alamat: f.alamat.value, warna1: f.warna1.value, warna2: f.warna2.value, bookingAktif: f.bookingAktif.checked };
+      if (newLogo) o.logo = newLogo;
+      busy($('#psOk', w), true, 'Menyimpan…');
+      try { var r = await api('settings.save', o); if (o.logo && !r.logo) r.logo = o.logo; jst.set('mv_brand', r); applyBrand(r); closeModal(); toast('Pengaturan tersimpan.'); renderShell(); }
+      catch (er) { busy($('#psOk', w), false); showErr('psErr', er.message); }
+    };
+    $('#demoAdd', w).onclick = function () { demoSeed(this); };
+    $('#demoDel', w).onclick = function () { demoClear(this); };
+  }
+  async function demoSeed(btn) {
+    if (!confirm('Tambahkan data contoh (3 pasien beserta riwayatnya)?')) return;
+    busy(btn, true, 'Mengisi…');
+    try {
+      await Promise.all([ensure('layanan', 'layanan.list'), ensureSoft('stok', 'stok.list')]);
+      var lay = (state.layanan || []).filter(function (l) { return l.jenis === 'layanan' && l.aktif; })[0];
+      var P = [['Budi Santoso (Contoh)', 'L', 46, '081200000001', 'Jl. Pandanaran 10, Semarang', 'Karyawan', 'Nyeri pinggang (low back pain)'],
+        ['Siti Aminah (Contoh)', 'P', 38, '081200000002', 'Jl. Pemuda 25, Semarang', 'Guru', 'Migrain'],
+        ['Hendra Wijaya (Contoh)', 'L', 60, '081200000003', 'Jl. Gajahmada 7, Semarang', 'Pensiunan', 'Nyeri lutut']];
+      var day = function (n, h) { var d = new Date(); d.setDate(d.getDate() + n); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10) + 'T' + h; };
+      for (var i = 0; i < P.length; i++) {
+        var p = await api('patients.save', { nama: P[i][0], jk: P[i][1], usia: P[i][2], wa: P[i][3], alamat: P[i][4], pekerjaan: P[i][5] });
+        for (var k = 0; k < 4; k++) {
+          var done = k < 3, sbl = Math.max(2, 8 - k * 2 - i), sdh = Math.max(0, sbl - 3);
+          var rec = await api('rm.save', { tanggal: day(done ? -(21 - k * 7) - i : 2 + i, ('0' + (9 + i * 2)).slice(-2) + ':00'), rm: p.rm, kasus: P[i][6], keluhan: 'Contoh keluhan: ' + P[i][6].toLowerCase(),
+            layanan: lay ? [{ id: lay.id, nama: lay.nama, harga: lay.harga, sesi: lay.sesi }] : [], terapis: state.user.username,
+            vasSbl: done ? String(sbl) : '', vasSdh: done ? String(sdh) : '', body: done ? [{ x: i === 1 ? 60 : 180, y: i === 1 ? 22 : (i === 0 ? 118 : 190), k: 'n' }] : [], bahan: [] });
+          if (done && lay) await api('pay.save', { tanggal: rec.tanggal.slice(0, 10), rm: p.rm, rmdId: rec.id, tipe: 'bayar', jenis: 'lunas', metode: k % 2 ? 'transfer' : 'tunai', items: [{ id: lay.id, nama: lay.nama, harga: lay.harga, qty: 1 }], diskon: 0, jumlah: lay.harga });
+        }
+      }
+      dropCache(); closeModal(); toast('Data contoh ditambahkan.'); loadPage();
+    } catch (e) { busy(btn, false); toast(e.message, true); }
+  }
+  async function demoClear(btn) {
+    if (!confirm('Hapus semua pasien bertanda "(Contoh)" beserta rekam medisnya?')) return;
+    busy(btn, true, 'Menghapus…');
+    try {
+      dropCache(); await Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list'), ensure('pay', 'pay.list')]);
+      var rms = state.patients.filter(function (p) { return /\(Contoh\)\s*$/.test(p.nama); }).map(function (p) { return p.rm; });
+      if (!rms.length) { busy(btn, false); return toast('Tidak ada data contoh.'); }
+      var pays = state.pay.filter(function (x) { return rms.indexOf(x.rm) >= 0; });
+      for (var i = 0; i < pays.length; i++) await api('pay.delete', { id: pays[i].id });
+      var recs = state.records.filter(function (r) { return rms.indexOf(r.rm) >= 0; });
+      for (var j = 0; j < recs.length; j++) await api('rm.delete', { id: recs[j].id });
+      for (var k = 0; k < rms.length; k++) await api('patients.delete', { rm: rms[k] });
+      dropCache(); closeModal(); toast('Data contoh dihapus.'); loadPage();
+    } catch (e) { busy(btn, false); toast(e.message, true); }
+  }
+
+  /* ---- booking online (halaman publik) ---- */
+  function bookingUrl() { return location.href.split('#')[0].split('?')[0] + '?db=' + encodeURIComponent(API) + '#booking'; }
+  function isBooking() { return /booking/.test(location.hash) || /[?&]booking/.test(location.search); }
+  function renderBooking() {
+    var t = nowLocal().slice(0, 10);
+    $('#app').innerHTML = '<div class="login-wrap"><div class="login-card bk-card"><img class="logo" src="' + esc(LOGO) + '" alt="Logo ' + esc(BRAND) + '"><h1>' + esc(BRAND_UP) + '</h1><p class="sub">Booking Terapi ke Rumah</p>' +
+      '<div id="bkBody"><div class="empty">Memuat…</div></div></div></div>';
+    api('booking.info').then(function (inf) {
+      if (!inf.aktif) { $('#bkBody').innerHTML = '<div class="card empty">Booking online sedang ditutup.' + (CFG.waKlinik ? '<br><br><a class="btn btn-grad" href="' + esc(waLink(CFG.waKlinik)) + '" target="_blank" rel="noopener">Hubungi lewat WhatsApp</a>' : '') + '</div>'; return; }
+      $('#bkBody').innerHTML = '<form id="bkf" novalidate>' + fT('nama', 'Nama lengkap pasien', '', 'Nama sesuai KTP') +
+        '<div class="f-row"><label>Jenis kelamin</label>' + seg('jk', [['L', 'Laki-laki'], ['P', 'Perempuan']], '') + '</div>' +
+        grid('f-2', [fT('usia', 'Usia (tahun)', '', '', 'number'), fT('wa', 'Nomor WhatsApp', '', '08…', 'tel')]) +
+        fA('alamat', 'Alamat lengkap (untuk kunjungan terapis)', '') + fA('keluhan', 'Keluhan yang dirasakan', '') +
+        '<div class="f-row"><label>Layanan yang diinginkan</label><select name="layanan"><option value="">Belum tahu, konsultasikan dulu</option>' + inf.layanan.map(function (l) { return '<option>' + esc(l.nama) + '</option>'; }).join('') + '</select></div>' +
+        grid('f-2', ['<div class="f-row"><label>Tanggal</label><input class="inp" type="date" name="tanggal" min="' + t + '" value="' + t + '"></div>', '<div class="f-row"><label>Jam (perkiraan)</label><input class="inp" type="time" name="jam" value="09:00"></div>']) +
+        '<p class="hint">Jadwal akan dikonfirmasi oleh klinik lewat WhatsApp.</p><div class="err hidden" id="bkErr"></div>' +
+        '<button class="btn btn-grad btn-block" id="bkOk">Kirim Booking</button></form>';
+      $('#bkf').onsubmit = async function (e) {
+        e.preventDefault(); var f = this, jk = f.querySelector('input[name=jk]:checked');
+        var o = { nama: f.nama.value, jk: jk ? jk.value : '', usia: f.usia.value, wa: f.wa.value, alamat: f.alamat.value, keluhan: f.keluhan.value, layanan: f.layanan.value, tanggal: f.tanggal.value, jam: f.jam.value };
+        busy($('#bkOk'), true, 'Mengirim…');
+        try {
+          var r = await api('booking.submit', o), wl = waLink(r.wa);
+          var msg = 'Halo ' + (r.nama || BRAND) + ', saya ' + o.nama + ' sudah booking terapi untuk ' + fmtHari(o.tanggal) + (o.jam ? ' pukul ' + o.jam : '') + '. Mohon konfirmasinya. Terima kasih.';
+          $('#bkBody').innerHTML = '<div class="bk-ok">' + ic('check') + '<h3>Booking terkirim</h3><p>Terima kasih, ' + esc(o.nama) + '. Klinik akan menghubungi Anda lewat WhatsApp untuk konfirmasi jadwal.</p>' +
+            (wl ? '<a class="btn btn-grad btn-block" target="_blank" rel="noopener" href="' + esc(wl + '?text=' + encodeURIComponent(msg)) + '">' + ic('phone') + ' Konfirmasi lewat WhatsApp</a>' : '') + '</div>';
+        } catch (er) { busy($('#bkOk'), false); showErr('bkErr', er.message); }
+      };
+    }).catch(function (e) { $('#bkBody').innerHTML = '<div class="card empty">' + esc(e.message) + '</div>'; });
+  }
+
+  /* ---- booking masuk (petugas/admin) ---- */
+  var BK_ST = { baru: ['Baru', 'amber'], diterima: ['Diterima', 'green'], ditolak: ['Ditolak', 'red'] };
+  function pageBooking() {
+    var v = $('#view');
+    v.innerHTML = '<div class="card toolbar"><select id="bkF" class="inp" style="max-width:220px"><option value="baru">Belum diproses</option><option value="">Semua</option><option value="diterima">Diterima</option><option value="ditolak">Ditolak</option></select>' +
+      '<button class="btn btn-soft" id="bkLink">' + ic('file') + ' Salin link booking</button></div><div id="bkroot"><div class="card empty">Memuat booking…</div></div>';
+    $('#bkF').onchange = renderBookingList;
+    $('#bkLink').onclick = async function () { toast((await copyText(bookingUrl())) ? 'Link disalin. Bagikan ke pasien lewat WA atau bio Instagram.' : 'Gagal menyalin.', false); };
+    Promise.all([api('booking.list'), ensure('patients', 'patients.list'), ensure('layanan', 'layanan.list')]).then(function (r) { state.booking = r[0]; if (state.page === 'booking') renderBookingList(); updateBadge(); })
+      .catch(function (e) { if (state.page === 'booking' && $('#bkroot')) loadErr($('#bkroot'), e.message, pageBooking); });
+  }
+  function renderBookingList() {
+    var root = $('#bkroot'); if (!root || !state.booking) return;
+    var f = $('#bkF').value, L = state.booking.filter(function (b) { return !f || b.status === f; });
+    root.innerHTML = L.length ? L.map(function (b) {
+      var st = BK_ST[b.status] || BK_ST.baru;
+      return '<div class="card st-i" data-id="' + esc(b.id) + '"><div class="st-h"><b>' + esc(b.nama) + '</b><span class="chip ' + st[1] + '">' + st[0] + '</span></div>' +
+        '<div class="mut" style="margin:6px 0">' + esc(fmtHari(b.tanggal)) + (b.jam ? ' • ' + esc(b.jam) : '') + '</div>' +
+        '<dl class="kv"><dt>Layanan</dt><dd>' + esc(b.layanan || 'Konsultasi dulu') + '</dd><dt>Keluhan</dt><dd>' + esc(b.keluhan || '-') + '</dd><dt>Pasien</dt><dd>' + (b.jk === 'L' ? 'Laki-laki' : 'Perempuan') + ', ' + esc(b.usia) + ' th • ' + esc(b.wa) + '</dd><dt>Alamat</dt><dd>' + esc(b.alamat) + '</dd></dl>' +
+        '<div class="ja">' + (b.status === 'baru' ? '<button class="btn btn-grad btn-sm" data-bk="ok">' + ic('check') + ' Terima & jadwalkan</button><button class="btn btn-gray btn-sm" data-bk="no">Tolak</button>' : (b.rm ? '<span class="mut">' + esc(b.rm) + '</span>' : '')) +
+        '<a class="btn btn-soft btn-sm" target="_blank" rel="noopener" href="' + esc(waLink(b.wa)) + '">' + ic('phone') + ' Chat</a></div></div>';
+    }).join('') : '<div class="card empty">' + (f === 'baru' ? 'Tidak ada booking baru.' : 'Belum ada booking.') + '<br><br>Bagikan link booking ke pasien agar mereka bisa memesan sendiri.</div>';
+    root.onclick = function (e) {
+      var b = e.target.closest('[data-bk]'); if (!b) return;
+      var bk = state.booking.filter(function (x) { return x.id === b.closest('.st-i').dataset.id; })[0]; if (!bk) return;
+      if (b.dataset.bk === 'ok') bookingAccept(bk); else bookingReject(bk);
+    };
+  }
+  function normWa(n) { n = String(n || '').replace(/\D/g, ''); return n.replace(/^62/, '0'); }
+  function bookingAccept(bk) {
+    var match = (state.patients || []).filter(function (p) { return p.wa && normWa(p.wa) === normWa(bk.wa); });
+    var w = openModal('Terima Booking', '<p style="margin:0 0 10px"><b>' + esc(bk.nama) + '</b> • ' + esc(bk.wa) + '</p>' +
+      '<div class="f-row"><label>Data pasien</label><select id="baP"><option value="">+ Buat pasien baru dari data booking</option>' + match.map(function (p) { return '<option value="' + esc(p.rm) + '" selected>' + esc(p.rm + ' • ' + p.nama) + ' (WA sama)</option>'; }).join('') + '</select></div>' +
+      '<div class="f-row"><label>Jadwal terapi</label><input class="inp" type="datetime-local" id="baT" value="' + esc(bk.tanggal + 'T' + (bk.jam || '09:00')) + '"></div>' +
+      '<div class="err hidden" id="baErr"></div><div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="baOk">Jadwalkan</button></div>');
+    $('#baOk', w).onclick = async function () {
+      var me = this; busy(me, true, 'Memproses…');
+      try {
+        var rm = $('#baP', w).value;
+        if (!rm) { var p = await api('patients.save', { nama: bk.nama, jk: bk.jk, usia: bk.usia, wa: bk.wa, alamat: bk.alamat }); rm = p.rm; }
+        var l = (state.layanan || []).filter(function (x) { return x.nama === bk.layanan; })[0];
+        var rec = await api('rm.save', { tanggal: $('#baT', w).value, rm: rm, keluhan: bk.keluhan, layanan: l ? [{ id: l.id, nama: l.nama, harga: l.harga, sesi: l.sesi }] : [], catatan: 'Dari booking online ' + bk.id });
+        var u = await api('booking.update', { id: bk.id, status: 'diterima', rm: rm, rmdId: rec.id });
+        Object.assign(bk, u); dropCache(); closeModal(); renderBookingList(); updateBadge();
+        var wl = waLink(bk.wa), msg = 'Halo ' + bk.nama + ', booking Anda di ' + BRAND + ' sudah kami jadwalkan pada ' + fmtHari(rec.tanggal) + ' pukul ' + timeOf(rec.tanggal) + ' ' + TZL + '. Terapis akan datang ke alamat Anda. Terima kasih 🙏';
+        if (wl && confirm('Jadwal dibuat. Kirim konfirmasi ke pasien lewat WhatsApp?')) openWA(wl + '?text=' + encodeURIComponent(msg)); else toast('Jadwal dibuat.');
+      } catch (er) { busy(me, false); showErr('baErr', er.message); }
+    };
+  }
+  async function bookingReject(bk) {
+    var why = prompt('Alasan menolak (dikirim ke pasien, boleh dikosongkan):', 'Jadwal pada waktu tersebut sudah penuh');
+    if (why === null) return;
+    try {
+      Object.assign(bk, await api('booking.update', { id: bk.id, status: 'ditolak', catatan: why })); renderBookingList(); updateBadge();
+      var wl = waLink(bk.wa);
+      if (wl && confirm('Kirim pemberitahuan ke pasien lewat WhatsApp?')) openWA(wl + '?text=' + encodeURIComponent('Halo ' + bk.nama + ', mohon maaf booking Anda di ' + BRAND + ' untuk ' + fmtHari(bk.tanggal) + ' belum bisa kami terima' + (why ? ' (' + why + ')' : '') + '. Silakan balas pesan ini untuk memilih waktu lain. Terima kasih.'));
+    } catch (e) { toast(e.message, true); }
+  }
+  function updateBadge() {
+    var n = (state.booking || []).filter(function (b) { return b.status === 'baru'; }).length, b = document.querySelector('.nav[data-nav=booking]');
+    if (!b) return; var s = b.querySelector('.nb'); if (s) s.remove();
+    if (n) b.insertAdjacentHTML('beforeend', '<span class="nb">' + n + '</span>');
+  }
+  function pollBooking() { if (!state.user) return; api('booking.list').then(function (l) { state.booking = l; updateBadge(); }).catch(function () {}); }
+
+  /* ---- follow-up pasien lama ---- */
+  state.fuDays = 30;
+  function pageFollowup() {
+    var v = $('#view');
+    v.innerHTML = '<div class="card toolbar"><div class="seg" id="fuSeg">' + [30, 60, 90].map(function (d) { return '<label><input type="radio" name="fu" value="' + d + '"' + (state.fuDays === d ? ' checked' : '') + '><span>&gt; ' + d + ' hari</span></label>'; }).join('') + '</div></div><div id="furoot"><div class="card empty">Memuat…</div></div>';
+    $('#fuSeg').onchange = function (e) { state.fuDays = +e.target.value; renderFollowup(); };
+    Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list')]).then(function () { if (state.page === 'followup') renderFollowup(); })
+      .catch(function (e) { if (state.page === 'followup' && $('#furoot')) loadErr($('#furoot'), e.message, pageFollowup); });
+  }
+  function fuDone() { return jst.get('mv_fu') || {}; }
+  function renderFollowup() {
+    var root = $('#furoot'); if (!root) return;
+    var today = nowLocal().slice(0, 10), last = {}, next = {}, done = fuDone();
+    state.records.forEach(function (r) {
+      var d = dayOf(r.tanggal);
+      if (r.status === 'selesai' && (!last[r.rm] || d > dayOf(last[r.rm].tanggal))) last[r.rm] = r;
+      if ((r.status || 'terjadwal') === 'terjadwal' && d >= today) next[r.rm] = true;
+    });
+    var L = state.patients.filter(function (p) { return p.aktif && last[p.rm] && !next[p.rm]; }).map(function (p) {
+      var d = Math.floor((new Date(today) - new Date(dayOf(last[p.rm].tanggal))) / 864e5); return { p: p, r: last[p.rm], d: d };
+    }).filter(function (x) { return x.d > state.fuDays; }).sort(function (a, b) { return a.d - b.d; });
+    var fresh = L.filter(function (x) { return !(done[x.p.rm] && (Date.now() - done[x.p.rm]) < 30 * 864e5); });
+    root.innerHTML = stats([['Perlu dihubungi', String(fresh.length), fresh.length ? 'neg' : 'pos'], ['Sudah dihubungi (30 hari)', String(L.length - fresh.length)]]) +
+      (L.length ? L.map(function (x) {
+        var c = done[x.p.rm] && (Date.now() - done[x.p.rm]) < 30 * 864e5;
+        return '<div class="card st-i" data-rm="' + esc(x.p.rm) + '"' + (c ? ' style="opacity:.6"' : '') + '><div class="st-h"><b>' + esc(x.p.nama) + '</b><span class="chip ' + (c ? 'green' : 'amber') + '">' + (c ? 'Sudah dihubungi' : x.d + ' hari') + '</span></div>' +
+          '<div class="mut" style="margin:6px 0 10px">Terakhir terapi ' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(x.r.kasus || 'tanpa kasus') + '</div>' +
+          '<div class="ja"><button class="btn btn-grad btn-sm" data-fu="wa"' + (waLink(x.p.wa) ? '' : ' disabled') + '>' + ic('phone') + ' Sapa lewat WA</button><button class="btn btn-gray btn-sm" data-fu="ok">' + (c ? 'Batalkan tanda' : 'Tandai sudah') + '</button></div></div>';
+      }).join('') : '<div class="card empty">Tidak ada pasien yang perlu di-follow-up. Semua pasien aktif datang kurang dari ' + state.fuDays + ' hari lalu atau sudah punya jadwal.</div>') +
+      '<p class="hint">Tanda "sudah dihubungi" tersimpan di HP ini selama 30 hari.</p>';
+    root.onclick = function (e) {
+      var b = e.target.closest('[data-fu]'); if (!b) return;
+      var rm = b.closest('[data-rm]').dataset.rm, x = L.filter(function (y) { return y.p.rm === rm; })[0], m = fuDone();
+      if (b.dataset.fu === 'wa') {
+        var msg = 'Halo ' + x.p.nama + ', semoga sehat selalu. Kami dari ' + BRAND + ' ingin menanyakan kabar ' + (x.r.kasus ? 'keluhan ' + x.r.kasus.replace(/\s*\(.*\)/, '').toLowerCase() + ' ' : '') + 'setelah terapi terakhir pada ' + fmtD(x.r.tanggal) + '. Bila ada keluhan lagi atau ingin terapi lanjutan, kami siap datang ke rumah. Terima kasih 🙏';
+        openWA(waLink(x.p.wa) + '?text=' + encodeURIComponent(msg)); m[rm] = Date.now();
+      } else { if (m[rm] && (Date.now() - m[rm]) < 30 * 864e5) delete m[rm]; else m[rm] = Date.now(); }
+      jst.set('mv_fu', m); renderFollowup();
+    };
+  }
+
+  /* ---- twibbon story dokumentasi treatment & testimoni ---- */
+  function loadImg(src) { return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = rej; im.src = src; }); }
+  function wrapText(g, text, x, y, maxW, lh, maxLines) {
+    var words = String(text || '').split(/\s+/), line = '', lines = [];
+    words.forEach(function (w) { var t = line ? line + ' ' + w : w; if (g.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; });
+    if (line) lines.push(line); lines = lines.slice(0, maxLines || 9);
+    lines.forEach(function (l, i) { g.fillText(l, x, y + i * lh); }); return lines.length * lh;
+  }
+  function rrect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+  function coverDraw(g, im, x, y, w, h) { var k = Math.max(w / im.width, h / im.height), sw = w / k, sh = h / k; g.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h); }
+  function containDraw(g, im, x, y, w, h) { var k = Math.min(w / im.width, h / im.height), dw = im.width * k, dh = im.height * k; g.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); }
+  async function drawTwibbon(cv, o) {
+    var g = cv.getContext('2d'), W = 1080, H = 1920, c = brandCol(), F = 'Inter,system-ui,Arial,sans-serif';
+    cv.width = W; cv.height = H;
+    var gr = g.createLinearGradient(0, 0, W, H); gr.addColorStop(0, c[0]); gr.addColorStop(1, c[1]); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.globalAlpha = 0.08; g.fillStyle = '#fff'; g.beginPath(); g.arc(W - 80, 260, 360, 0, 7); g.fill(); g.beginPath(); g.arc(60, H - 200, 300, 0, 7); g.fill(); g.globalAlpha = 1;
+    // header logo
+    g.fillStyle = '#fff'; rrect(g, W / 2 - 330, 70, 660, 150, 75); g.fill();
+    try { var lg = await loadImg(LOGO); containDraw(g, lg, W / 2 - 300, 85, 120, 120); } catch (e) {}
+    g.fillStyle = c[0]; g.textAlign = 'left'; var fs = 46; do { g.font = '800 ' + fs + 'px ' + F; fs -= 2; } while (g.measureText(BRAND_UP).width > 470 && fs > 22); g.fillText(BRAND_UP, W / 2 - 165, 148);
+    g.fillStyle = '#64748B'; g.font = '500 30px ' + F; wrapText(g, CFG.tagline || '', W / 2 - 165, 192, 470, 34, 1);
+    // label
+    g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = '800 64px ' + F; g.fillText(o.judul || '', W / 2, 330);
+    // foto
+    var fx = 90, fy = 380, fw = W - 180, fh = o.tipe === 'testi' ? 1080 : 1000;
+    g.save(); g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 40; g.fillStyle = '#fff'; rrect(g, fx - 14, fy - 14, fw + 28, fh + 28, 46); g.fill(); g.restore();
+    g.save(); rrect(g, fx, fy, fw, fh, 36); g.clip(); g.fillStyle = '#EEF2F6'; g.fillRect(fx, fy, fw, fh);
+    if (o.img) { if (o.tipe === 'testi') containDraw(g, o.img, fx, fy, fw, fh); else coverDraw(g, o.img, fx, fy, fw, fh); }
+    else { g.fillStyle = '#94A3B8'; g.font = '600 40px ' + F; g.fillText(o.tipe === 'testi' ? 'Tempel screenshot chat pasien' : 'Pilih foto treatment', W / 2, fy + fh / 2); }
+    g.restore();
+    // caption
+    var cy = fy + fh + 80;
+    g.fillStyle = '#fff'; rrect(g, 90, cy - 10, W - 180, 230, 40); g.fill();
+    g.fillStyle = c[0]; g.font = '800 58px ' + F; var hh = wrapText(g, (o.caption || '').toUpperCase(), W / 2, cy + 80, W - 260, 66, 2);
+    g.fillStyle = '#334155'; g.font = '500 36px ' + F; wrapText(g, o.sub || '', W / 2, cy + 80 + hh + 6, W - 260, 44, 2);
+    // footer
+    g.fillStyle = '#fff'; g.font = '600 34px ' + F;
+    g.fillText([CFG.waKlinik ? 'WA ' + CFG.waKlinik : '', 'Terapis datang ke rumah Anda'].filter(Boolean).join('  •  '), W / 2, H - 90);
+  }
+  function twibbonModal(r) {
+    var o = { tipe: 'treat', judul: 'Treatment Session', caption: (r && r.kasus ? 'Akupunktur ' + String(r.kasus).replace(/\s*\(.*\)/, '') : 'Akupunktur'), sub: r ? fmtHari(r.tanggal) : '', img: null };
+    var w = openModal('Twibbon Story', '<div class="seg" id="twT" style="margin-bottom:12px"><label><input type="radio" name="twt" value="treat" checked><span>Treatment</span></label><label><input type="radio" name="twt" value="testi"><span>Testimoni</span></label></div>' +
+      '<canvas id="twC" class="tw-c"></canvas>' +
+      '<label class="btn btn-soft btn-block" style="margin:12px 0" for="twF">' + ic('cam') + ' <span id="twFl">Pilih foto</span></label><input type="file" accept="image/*" id="twF" class="hidden">' +
+      fT('judul', 'Label atas', o.judul) + fT('caption', 'Judul bawah', o.caption) + fT('sub', 'Keterangan kecil', o.sub) +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button><button class="btn btn-grad" id="twDl">Simpan / Bagikan</button></div>');
+    var cv = $('#twC', w), redraw = function () { drawTwibbon(cv, o); };
+    ['judul', 'caption', 'sub'].forEach(function (k) { w.querySelector('[name=' + k + ']').oninput = function () { o[k] = this.value; redraw(); }; });
+    $('#twT', w).onchange = function (e) {
+      o.tipe = e.target.value;
+      if (o.tipe === 'testi') { o.judul = 'Testimoni Pasien'; o.caption = 'Terima kasih atas kepercayaannya'; o.sub = r && r.kasus ? 'Keluhan: ' + r.kasus : ''; $('#twFl', w).textContent = 'Pilih screenshot chat'; }
+      else { o.judul = 'Treatment Session'; o.caption = r && r.kasus ? 'Akupunktur ' + String(r.kasus).replace(/\s*\(.*\)/, '') : 'Akupunktur'; o.sub = r ? fmtHari(r.tanggal) : ''; $('#twFl', w).textContent = 'Pilih foto'; }
+      ['judul', 'caption', 'sub'].forEach(function (k) { w.querySelector('[name=' + k + ']').value = o[k]; }); redraw();
+    };
+    $('#twF', w).onchange = function () { var f = this.files[0]; if (!f) return; var u = URL.createObjectURL(f); loadImg(u).then(function (im) { o.img = im; redraw(); }); };
+    $('#twDl', w).onclick = function () {
+      cv.toBlob(function (blob) {
+        var name = 'twibbon-' + nowLocal().slice(0, 10) + '.png', file; try { file = new File([blob], name, { type: 'image/png' }); } catch (e) {}
+        if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file] }).catch(function () {}); return; }
+        if (typeof IS_HUAWEI !== 'undefined' && IS_HUAWEI && typeof huaweiViewer === 'function') { huaweiViewer(blob, URL.createObjectURL(blob), name.replace('.png', '')); return; }
+        download(blob, name); toast('Gambar disimpan.');
+      }, 'image/png');
+    };
+    redraw();
+  }
+
+  /* ================= REVISI 1 ================= */
+  /* ---- pilihan pasien/kasus: daftar saran buatan sendiri (datalist tidak jalan di sebagian HP/tablet) ---- */
+  (function () {
+    var dd = null, cur = null;
+    var hide = function () { if (dd) { dd.remove(); dd = null; } cur = null; };
+    var show = function (inp) {
+      var id = inp.dataset.dl, dl = id && document.getElementById(id); if (!dl) return hide();
+      var q = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      var opts = Array.prototype.map.call(dl.options, function (o) { return o.value; }).filter(function (v) { var l = v.toLowerCase(); return q.every(function (t) { return l.indexOf(t) > -1; }); });
+      if (opts.length === 1 && opts[0] === inp.value) opts = [];
+      if (!opts.length) { if (dd) dd.remove(); dd = null; return; }
+      if (!dd) { dd = document.createElement('div'); dd.className = 'dd'; }
+      dd.innerHTML = opts.slice(0, 40).map(function (v) { return '<button type="button" data-v="' + esc(v) + '">' + esc(v) + '</button>'; }).join('');
+      if (dd.parentNode !== inp.parentNode || dd.previousSibling !== inp) inp.insertAdjacentElement('afterend', dd);
+      cur = inp;
+    };
+    var prep = function (inp) { if (inp.getAttribute('list')) { inp.dataset.dl = inp.getAttribute('list'); inp.removeAttribute('list'); } };
+    document.addEventListener('focusin', function (e) { var t = e.target; if (t.matches && t.matches('input[list],input[data-dl]')) { prep(t); show(t); } });
+    document.addEventListener('input', function (e) { var t = e.target; if (t.matches && t.matches('input[data-dl]') && !t._pick) show(t); });
+    document.addEventListener('pointerdown', function (e) {
+      var b = e.target.closest && e.target.closest('.dd button');
+      if (b && cur) {
+        e.preventDefault(); var inp = cur; inp.value = b.dataset.v; hide();
+        inp._pick = true; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); inp._pick = false;
+        return;
+      }
+      if (dd && !(e.target.closest && e.target.closest('.dd')) && e.target !== cur) hide();
+    }, true);
+    document.addEventListener('focusout', function (e) { if (e.target === cur) setTimeout(function () { if (document.activeElement !== cur) hide(); }, 150); });
+  })();
+
+  /* ---- template pesan pengingat (berlaku untuk semua pengguna) ---- */
+  var TPL_DEF = 'Halo {nama}, kami dari {klinik} mengingatkan jadwal terapi Anda pada {tanggal} pukul {jam} ({layanan}). Mohon konfirmasi kehadiran Anda. Terima kasih 🙏';
+  function tplGet() { var b = jst.get('mv_brand') || {}; return b.pesanPengingat || TPL_DEF; }
+  function tplFill(t, r) {
+    var p = findPatient(r.rm) || {};
+    var v = { nama: p.nama || 'Bapak/Ibu', klinik: BRAND, tanggal: fmtHari(r.tanggal), jam: timeOf(r.tanggal) ? timeOf(r.tanggal) + ' ' + TZL : '-', layanan: layNames(r) || 'terapi', kasus: r.kasus || '', alamat: p.alamat || '' };
+    return t.replace(/\{(\w+)\}/g, function (m, k) { return k in v ? v[k] : m; }).replace(/\s*\(terapi\)/, '');
+  }
+  function tplModal(after) {
+    var w = openModal('Template Pesan Pengingat', '<p class="hint" style="margin:0 0 10px">Template ini dipakai untuk <b>semua</b> pengingat jadwal oleh semua pengguna. Kata dalam kurung kurawal diganti otomatis:</p>' +
+      '<div class="tpl-k">' + ['{nama}', '{tanggal}', '{jam}', '{layanan}', '{kasus}', '{alamat}', '{klinik}'].map(function (k) { return '<button type="button" class="chip blue" data-k="' + k + '">' + k + '</button>'; }).join('') + '</div>' +
+      '<div class="f-row"><textarea id="tplT" rows="7">' + esc(tplGet()) + '</textarea></div><div class="card" style="padding:12px 14px"><b style="font-size:13px">Contoh hasil</b><p id="tplP" style="margin:6px 0 0;font-size:14px;line-height:1.5"></p></div>' +
+      '<div class="err hidden" id="tplErr"></div><div class="m-actions"><button class="btn btn-gray" id="tplDef">Kembalikan bawaan</button><button class="btn btn-grad" id="tplOk">Simpan untuk semua</button></div>');
+    var ta = $('#tplT', w), ex = { rm: '', tanggal: nowLocal().slice(0, 10) + 'T09:00', layanan: [{ nama: 'Akupunktur kesehatan' }], kasus: 'Nyeri pinggang' };
+    var prev = function () { var t = ta.value; $('#tplP', w).textContent = t.replace(/\{nama\}/g, 'Ibu Siti').replace(/\{alamat\}/g, 'Jl. Melati 3') .replace(/\{(\w+)\}/g, function (m, k) { return { klinik: BRAND, tanggal: fmtHari(ex.tanggal), jam: '09:00 ' + TZL, layanan: 'Akupunktur kesehatan', kasus: 'Nyeri pinggang' }[k] || m; }); };
+    ta.oninput = prev; prev();
+    w.querySelector('.tpl-k').onclick = function (e) { var b = e.target.closest('[data-k]'); if (!b) return; var s = ta.selectionStart || ta.value.length; ta.value = ta.value.slice(0, s) + b.dataset.k + ta.value.slice(ta.selectionEnd || s); ta.focus(); prev(); };
+    $('#tplDef', w).onclick = function () { ta.value = TPL_DEF; prev(); };
+    $('#tplOk', w).onclick = async function () {
+      busy(this, true, 'Menyimpan…');
+      try { var r = await api('template.save', { pengingat: ta.value }); var b = jst.get('mv_brand') || {}; b.pesanPengingat = r.pengingat; jst.set('mv_brand', b); closeModal(); toast('Template disimpan untuk semua pengguna.'); if (after) after(); }
+      catch (e) { busy(this, false); showErr('tplErr', e.message); }
+    };
+  }
+
+  /* ---- reset data (admin) ---- */
+  function resetModal() {
+    var w = openModal('Reset Data', '<div class="consent" style="border-color:#F3C2C2;background:#FDF2F2"><b style="color:#B42323">Perhatian.</b> Semua data <b>pasien, rekam medis, jadwal, paket, pembayaran, pengeluaran, kritik, booking, dan riwayat stok</b> akan dikosongkan.<br><br>Yang tetap: akun pengguna, daftar layanan & harga, kasus, pengaturan klinik, dan daftar stok alat.<br><br>Backup otomatis dibuat dulu sebelum reset, jadi data lama masih bisa dibuka di Google Drive.</div>' +
+      '<div class="f-row" style="margin-top:12px"><label>Ketik <b>RESET</b> untuk konfirmasi</label><input class="inp" id="rsK" autocomplete="off" autocapitalize="characters"></div>' +
+      '<div class="f-row"><label>Password admin Anda</label><input class="inp" id="rsP" type="password" autocomplete="current-password"></div><div class="err hidden" id="rsErr"></div>' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-red" id="rsOk">Reset sekarang</button></div>');
+    $('#rsOk', w).onclick = async function () {
+      if ($('#rsK', w).value.trim() !== 'RESET') return showErr('rsErr', 'Ketik RESET (huruf besar) untuk konfirmasi.');
+      busy(this, true, 'Membuat backup & mereset…');
+      try { var r = await api('data.reset', { konfirmasi: 'RESET', password: $('#rsP', w).value }); dropCache(); state.trash = null; state.backups = null; closeModal(); toast('Data direset. Backup: ' + r.backup); pageBackup(); }
+      catch (e) { busy(this, false); showErr('rsErr', e.message); }
+    };
+  }
+
+  /* ---- estimasi jarak di jadwal ---- */
+  state.jk = {};
+  function jarakFill() {
+    var b = jst.get('mv_brand') || {}; if (!b.alamat) return;
+    document.querySelectorAll('[data-jk]').forEach(function (el) {
+      var a = el.dataset.jk, c = state.jk[a];
+      var put = function (j) { el.innerHTML = j && j.km ? ic('pin') + ' ± ' + j.km + ' km • ' + j.menit + ' menit dari titik berangkat' : ''; };
+      if (c && c.then) c.then(put); else if (c !== undefined) put(c);
+      else state.jk[a] = api('jarak.hitung', { alamat: a }).then(function (j) { state.jk[a] = j; put(j); return j; }).catch(function () { state.jk[a] = null; return null; });
+    });
+  }
+
+  /* ================= HUBUNGKAN DATABASE ================= */
+  function cleanApi(u) { u = String(u || '').trim().replace(/\s+/g, ''); var m = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+|macros)\/s\/[A-Za-z0-9_-]+\/(exec|dev)$/.exec(u); return m ? (m[1] === 'dev' ? 'dev' : u) : ''; }
+  function renderConnect(msg) {
+    var guide = CFG.panduanUrl ? '<a class="link-green" href="' + esc(CFG.panduanUrl) + '" target="_blank" rel="noopener" style="text-decoration:none">' + ic('help') + ' Lihat panduan pemasangan</a>' : '';
+    $('#app').innerHTML = '<div class="login-wrap"><div class="login-card cn-card"><img class="logo" src="' + esc(LOGO) + '" alt="Logo"><h1>Hubungkan database</h1>' +
+      '<p class="sub">Sekali saja. Data klinik Anda disimpan di Google Sheet milik Anda sendiri.</p>' +
+      '<ol class="cn-steps"><li>Buka link salinan Google Sheet dari pembelian, lalu buat salinannya</li><li>Di Sheet: <b>Ekstensi &gt; Apps Script &gt; Terapkan &gt; Deployment baru</b> sebagai Aplikasi web (akses: Siapa saja)</li><li>Salin URL Web App (berakhiran <b>/exec</b>) dan tempel di bawah</li></ol>' +
+      '<form id="cnf" novalidate><label class="lb" for="cnU">URL Web App</label><div class="field">' + ic('file') + '<input id="cnU" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(store.get('mv_api') || '') + '"></div>' +
+      '<div class="err ' + (msg ? '' : 'hidden') + '" id="cnErr">' + esc(msg || '') + '</div>' +
+      '<button class="btn btn-grad btn-block" id="cnOk" type="submit">Hubungkan ' + ic('arrow') + '</button></form>' + (guide ? '<div class="login-sep"></div>' + guide : '') + '</div></div>';
+    $('#cnf').onsubmit = async function (e) {
+      e.preventDefault();
+      var u = cleanApi($('#cnU').value), b = $('#cnOk');
+      if (u === 'dev') return showErr('cnErr', 'Itu URL uji coba (berakhiran /dev). Pakai URL dari Deploy > Kelola deployment yang berakhiran /exec.');
+      if (!u) return showErr('cnErr', 'URL tidak valid. Salin URL Web App yang diawali https://script.google.com/macros/s/ dan berakhiran /exec.');
+      busy(b, true, 'Memeriksa…');
+      var old = API; API = u;
+      try {
+        var s = await api('settings.get');
+        if (!s || typeof s !== 'object' || !('nama' in s)) throw new Error('Database belum lengkap. Pastikan semua file Apps Script (termasuk Tahap6) sudah terpasang, lalu deploy versi baru.');
+        if (old !== u) { state.token = ''; state.user = null; store.del('mv_token'); store.del('mv_user'); dropCache(); }
+        store.set('mv_api', u); jst.set('mv_brand', s); applyBrand(s);
+        var st = null; try { st = await api('setup.status'); } catch (x) {}
+        toast('Tersambung ke ' + (s.nama || 'database') + '.');
+        if (!LOCK && st && st.siap === false) renderSetup(); else render();
+      } catch (er) {
+        API = old; busy(b, false);
+        showErr('cnErr', /Respons server tidak valid|Tidak dapat terhubung/.test(er.message) ? 'Tidak bisa tersambung. Pastikan saat deploy dipilih "Execute as: Me" dan "Who has access: Anyone", lalu salin URL /exec yang benar.' : er.message);
+      }
+    };
+  }
+  function renderSetup() {
+    $('#app').innerHTML = '<div class="login-wrap"><div class="login-card cn-card"><img class="logo" src="' + esc(LOGO) + '" alt="Logo"><h1>Buat akun admin</h1>' +
+      '<p class="sub">Database baru terdeteksi. Buat password admin untuk menyiapkan semua sheet secara otomatis.</p>' +
+      '<form id="suf" novalidate><label class="lb">Username</label><div class="field">' + ic('user') + '<input value="admin" disabled></div>' +
+      '<label class="lb" for="suP">Password admin (minimal 6 karakter)</label><div class="field">' + ic('lock') + '<input id="suP" type="password" autocomplete="new-password"></div>' +
+      '<label class="lb" for="suP2">Ulangi password</label><div class="field">' + ic('lock') + '<input id="suP2" type="password" autocomplete="new-password"></div>' +
+      '<div class="err hidden" id="suErr"></div><button class="btn btn-grad btn-block" id="suOk" type="submit">Siapkan database ' + ic('arrow') + '</button></form>' +
+      '<div class="login-sep"></div><button class="link-green" id="suBack" type="button" style="color:var(--muted)">' + ic('file') + ' Ganti database</button></div></div>';
+    $('#suBack').onclick = changeDb;
+    $('#suf').onsubmit = async function (e) {
+      e.preventDefault(); var p1 = $('#suP').value, p2 = $('#suP2').value, b = $('#suOk');
+      if (p1.length < 6) return showErr('suErr', 'Password minimal 6 karakter.');
+      if (p1 !== p2) return showErr('suErr', 'Kedua password tidak sama.');
+      busy(b, true, 'Menyiapkan database… (±30 detik)');
+      try { await api('setup.init', { password: p1 }); state.loginMsg = ''; toast('Database siap. Silakan login dengan username admin.'); renderLogin(); var u = $('#lu'); if (u) u.value = 'admin'; }
+      catch (er) { busy(b, false); showErr('suErr', er.message); }
+    };
+  }
+  function changeDb() {
+    if (LOCK) return;
+    if (!confirm('Ganti database? Anda akan keluar dan perlu login lagi di database yang baru.')) return;
+    state.token = ''; state.user = null; store.del('mv_token'); store.del('mv_user'); store.del('mv_brand'); dropCache();
+    closeModal(); closeMenu(); renderConnect();
   }
 
   /* ---- detail & hapus ---- */
@@ -912,6 +1691,12 @@
       sec('Anamnesis TCM', [['Nafsu makan', r.nafsu], ['BAB', r.bab], ['BAK', r.bak], ['Tidur', r.tidur], ['Emosi', r.emosi], ['Menstruasi', r.haid], ['Nyeri', r.nyeri]]) +
       sec('Manifestasi klinis (ada)', [['Gejala', (r.manifest || []).join(', ')]]) +
       sec('Kesimpulan TCM', [['Sindrom', r.sindrom], ['Prinsip terapi', r.prinsip], ['Titik', r.titik]]) +
+      '<h4 class="dh">Evaluasi nyeri</h4>' + (hasVas(r.vasSbl) || hasVas(r.vasSdh) ? '<dl class="kv"><dt>Sebelum</dt><dd>' + vasBadge(r.vasSbl) + '</dd><dt>Sesudah</dt><dd>' + vasBadge(r.vasSdh) + '</dd></dl>' : '<p class="hint">Tidak diisi.</p>') +
+      '<h4 class="dh">Body chart</h4>' + (r.body && r.body.length ? '<div class="bc-view">' + bodySvg(r.body) + bodyLegend(r.body) + '</div>' : '<p class="hint">Tidak diisi.</p>') +
+      sec('Persetujuan tindakan', [['Status', r.setuju ? 'Disetujui' : ''], ['Penanda tangan', r.ttdNama ? r.ttdNama + (r.ttdHub ? ' (' + r.ttdHub + ')' : '') : ''], ['Waktu', r.ttdWaktu ? fmtTgl(r.ttdWaktu) : '']]) +
+      (r.ttd ? '<div id="dTtd" style="margin:4px 0 8px"><button class="btn btn-soft btn-sm" id="dTtdB">Lihat tanda tangan</button></div>' : '') +
+      bahanDetail(r) +
+      '<button class="btn btn-soft btn-block" id="dTw" style="margin:6px 0 4px">' + ic('cam') + ' Buat Twibbon Story</button>' +
       '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button><button class="btn btn-soft" id="dE">' + ic('pencil') + ' Edit</button>' + (state.user.role === 'admin' ? '<button class="btn btn-red" id="dD">' + ic('trash') + '</button>' : '') + '</div>', { wide: true });
     $('#dE', w).onclick = function () { closeModal(); recForm(r); };
     $('#stSel', w).value = r.manual ? r.status : 'auto';
@@ -924,6 +1709,9 @@
       } catch (er) { busy(this, false); toast(er.message, true); }
     };
     var dd = $('#dD', w); if (dd) dd.onclick = function () { recDelete(r); };
+    $('#dTw', w).onclick = function () { closeModal(); twibbonModal(r); };
+    var tb2 = $('#dTtdB', w);
+    if (tb2) tb2.onclick = async function () { busy(this, true, 'Memuat…'); try { var f = await api('rm.foto.get', { id: r.ttd }); $('#dTtd', w).innerHTML = '<img src="' + f.dataUrl + '" alt="Tanda tangan" class="sig-img">'; } catch (e) { busy(this, false); toast(e.message, true); } };
     var fb = $('#dFotoB', w);
     if (fb) fb.onclick = async function () { busy(this, true, 'Memuat…'); try { var f = await api('rm.foto.get', { id: r.foto }); $('#dFoto', w).innerHTML = '<img src="' + f.dataUrl + '" alt="Foto lidah" style="width:100%;max-width:420px;border-radius:14px">'; } catch (e) { busy(this, false); toast(e.message, true); } };
   }
@@ -1049,7 +1837,7 @@
   function pageJadwal() {
     var v = $('#view');
     v.innerHTML = '<div id="jroot"><div class="card toolbar jbar"><button class="btn btn-gray btn-sm" data-mv="-1" aria-label="Bulan sebelumnya">‹</button><b class="mtitle" id="jt"></b><button class="btn btn-gray btn-sm" data-mv="1" aria-label="Bulan berikutnya">›</button>' +
-      '<button class="btn btn-soft btn-sm" data-today>Hari ini</button><button class="btn btn-grad" id="jadd">' + ic('plus') + ' Tambah Jadwal</button></div>' +
+      '<button class="btn btn-soft btn-sm" data-today>Hari ini</button><button class="btn btn-gray btn-sm" id="jtpl">Template pesan</button><button class="btn btn-grad" id="jadd">' + ic('plus') + ' Tambah Jadwal</button></div>' +
       '<div class="card cal" id="cal"><div class="empty">Memuat jadwal…</div></div><div id="jday"></div></div>';
     var root = $('#jroot');
     root.addEventListener('click', function (e) {
@@ -1062,7 +1850,8 @@
         if (a.dataset.ja === 'ingat') reminderModal(r); else if (a.dataset.ja === 'bayar') payForm({ rmd: r }); else if (a.dataset.ja === 'paket') usePaketModal(r); else if (a.dataset.ja === 'detail') recDetail(r);
       }
     });
-    $('#jadd').onclick = function () { state.page = 'rekam'; store.set('sentara_page', 'rekam'); loadPage(); setTimeout(function () { var b = $('#radd'); if (b) b.click(); }, 50); };
+    $('#jtpl').onclick = function () { tplModal(); };
+    $('#jadd').onclick = function () { state.page = 'rekam'; store.set('mv_page', 'rekam'); loadPage(); setTimeout(function () { var b = $('#radd'); if (b) b.click(); }, 50); };
     Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list'), ensure('paket', 'paket.list')]).then(function () { if (state.page === 'jadwal' && $('#cal')) renderJadwal(); })
       .catch(function (e) { if (state.page === 'jadwal' && $('#cal')) loadErr($('#cal'), e.message, pageJadwal); });
   }
@@ -1081,22 +1870,27 @@
     }
     cal.innerHTML = '<div class="calg">' + h + '</div><div class="legend"><span><u class="dot r"></u> Terjadwal</span><span><u class="dot g"></u> Selesai</span></div>';
     var L2 = (by[state.jd] || []).slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; });
-    $('#jday').innerHTML = '<h3 class="sec">' + esc(fmtHari(state.jd)) + '</h3>' + (L2.length ? L2.map(function (r) {
+    var addr = []; L2.forEach(function (r) { var a = (findPatient(r.rm) || {}).alamat; if (a && (r.status || 'terjadwal') === 'terjadwal' && addr.indexOf(a) < 0) addr.push(a); });
+    $('#jday').innerHTML = '<div class="jhead"><h3 class="sec">' + esc(fmtHari(state.jd)) + '</h3>' + (addr.length ? '<a class="btn btn-grad btn-sm" target="_blank" rel="noopener" href="' + esc(routeLink(addr)) + '">' + ic('pin') + ' Rute ' + (addr.length > 1 ? addr.length + ' visit' : 'visit') + '</a>' : '') + '</div>' + (L2.length ? L2.map(function (r) {
       var st = r.status || 'terjadwal', pk = activePaket(r.rm).length && st === 'terjadwal';
       return '<div class="card jitem" data-id="' + esc(r.id) + '"><div class="jt"><b>' + esc(timeOf(r.tanggal) || '--:--') + '</b>' + stChip(st) + '</div>' +
-        '<div class="jb" data-ja="detail" data-id="' + esc(r.id) + '"><b>' + esc(patName(r.rm)) + '</b><span class="mut">' + esc(r.rm) + ' • ' + esc(r.kasus || 'Tanpa kasus') + '</span><span class="mut">' + esc(layNames(r) || 'Layanan belum dipilih') + '</span></div>' +
+        '<div class="jb" data-ja="detail" data-id="' + esc(r.id) + '"><b>' + esc(patName(r.rm)) + '</b><span class="mut">' + esc(r.rm) + ' • ' + esc(r.kasus || 'Tanpa kasus') + '</span><span class="mut">' + esc(layNames(r) || 'Layanan belum dipilih') + '</span>' + ((findPatient(r.rm) || {}).alamat ? '<span class="jk" data-jk="' + esc(findPatient(r.rm).alamat) + '"></span>' : '') + '</div>' +
         '<div class="ja"><button class="btn btn-soft btn-sm" data-ja="ingat" data-id="' + esc(r.id) + '">' + ic('phone') + ' Pengingat</button>' +
+        ((findPatient(r.rm) || {}).alamat ? '<a class="btn btn-gray btn-sm" target="_blank" rel="noopener" href="' + esc(mapsLink(findPatient(r.rm).alamat)) + '">' + ic('pin') + ' Rute</a>' : '') +
         (st === 'terjadwal' ? '<button class="btn btn-grad btn-sm" data-ja="bayar" data-id="' + esc(r.id) + '">' + ic('card') + ' Bayar</button>' : '') +
         (pk ? '<button class="btn btn-gray btn-sm" data-ja="paket" data-id="' + esc(r.id) + '">' + ic('pkg') + ' Pakai paket</button>' : '') + '</div></div>';
     }).join('') : '<div class="card empty">Tidak ada jadwal pada hari ini.</div>');
+    jarakFill();
   }
   function reminderModal(r) {
     var p = findPatient(r.rm) || {}, lay = layNames(r);
-    var txt = 'Halo ' + (p.nama || 'Bapak/Ibu') + ', kami dari Sentara Akupunktur mengingatkan jadwal terapi Anda pada ' + fmtHari(r.tanggal) + (timeOf(r.tanggal) ? ' pukul ' + timeOf(r.tanggal) + ' WIB' : '') + (lay ? ' (' + lay + ')' : '') + '. Mohon hadir tepat waktu dan konfirmasi kehadiran Anda. Terima kasih 🙏';
+    var txt = tplFill(tplGet(), r);
     var wl = waLink(p.wa);
     var w = openModal('Pengingat Jadwal', '<div class="f-row"><label>Teks pengingat (boleh diubah)</label><textarea id="remTxt" rows="7">' + esc(txt) + '</textarea></div>' +
       (wl ? '' : '<p class="hint">Pasien ini belum memiliki nomor WhatsApp. Isi di menu Data Pasien.</p>') +
+      '<button class="btn btn-soft btn-sm" id="remTpl" style="margin-bottom:4px">Ubah template untuk semua pengingat</button>' +
       '<div class="m-actions"><button class="btn btn-gray" id="remCopy">Salin teks</button><button class="btn btn-grad" id="remWa"' + (wl ? '' : ' disabled') + '>' + ic('phone') + ' WhatsApp</button></div>');
+    $('#remTpl', w).onclick = function () { closeModal(); tplModal(function () { reminderModal(r); }); };
     $('#remCopy', w).onclick = async function () { toast((await copyText($('#remTxt', w).value)) ? 'Teks pengingat disalin.' : 'Gagal menyalin. Tahan teks lalu salin manual.', false); };
     $('#remWa', w).onclick = function () { openWA(wl + '?text=' + encodeURIComponent($('#remTxt', w).value)); };
   }
@@ -1221,6 +2015,15 @@
   }
 
   /* ---------- PEMBAYARAN ---------- */
+  /** Sisa tagihan untuk transaksi DP yang belum dilunasi (0 bila sudah lunas / bukan DP). */
+  function dpSisa(p) {
+    if (p.tipe === 'refund' || p.jenis !== 'dp') return 0;
+    var same = (state.pay || []).filter(function (x) { return p.rmdId ? x.rmdId === p.rmdId : (x.rm === p.rm && !x.rmdId && x.tanggal >= p.tanggal); });
+    if (!p.rmdId && same.some(function (x) { return x.id !== p.id && x.tipe !== 'refund' && x.jenis === 'lunas'; })) return 0;
+    var tag = Math.max.apply(null, same.map(function (x) { return x.tagihan || 0; }).concat([p.tagihan || 0]));
+    var paid = same.reduce(function (s, x) { return s + (x.tipe === 'refund' ? -x.jumlah : x.jumlah); }, 0);
+    return Math.max(0, tag - paid);
+  }
   function paidFor(rmdId, exceptId) {
     var s = 0; (state.pay || []).forEach(function (x) { if (x.rmdId === rmdId && x.id !== exceptId) s += x.tipe === 'refund' ? -x.jumlah : x.jumlah; }); return s;
   }
@@ -1239,12 +2042,14 @@
     var inM = state.pay.filter(function (p) { return dayOf(p.tanggal).slice(0, 7) === state.bm; });
     var masuk = 0, ref = 0; inM.forEach(function (p) { if (p.tipe === 'refund') ref += p.jumlah; else masuk += p.jumlah; });
     var rows = inM.filter(function (p) { return !q || (patName(p.rm) + ' ' + p.rm + ' ' + p.inv).toLowerCase().indexOf(q) > -1; }).sort(function (a, c) { return a.tanggal < c.tanggal ? 1 : -1; });
+    var openDp = inM.filter(function (p) { return dpSisa(p) > 0; }).length;
     b.innerHTML = '<div class="card toolbar"><div class="search">' + ic('search') + '<input id="bq" type="search" placeholder="Cari pasien, RM, atau no. invoice..." autocomplete="off" value="' + esc(state.bq) + '"></div>' + monthBar('bm') +
       '<button class="btn btn-grad" id="bAdd">' + ic('plus') + ' Catat Pembayaran</button></div>' +
       stats([['Pemasukan', rp(masuk)], ['Refund', rp(ref), 'neg'], ['Pendapatan bersih', rp(masuk - ref), 'pos']]) +
+      (openDp ? '<div class="card dp-warn">' + openDp + ' transaksi DP belum lunas (ditandai merah)</div>' : '') +
       '<div class="card plain" id="trxl">' + (rows.length ? rows.map(function (p) {
-        var ref = p.tipe === 'refund';
-        return '<div class="lrow trx" data-id="' + esc(p.id) + '"><div class="lm" data-a="inv"><b>' + esc(patName(p.rm)) + '</b><span class="mut">' + esc(p.inv) + ' • ' + fmtD(p.tanggal) + ' • ' + (ref ? 'Refund' : (p.jenis === 'dp' ? 'DP' : 'Lunas')) + ' • ' + (p.metode === 'transfer' ? 'Transfer' : 'Tunai') + '</span></div>' +
+        var ref = p.tipe === 'refund', s = dpSisa(p);
+        return '<div class="lrow trx' + (s > 0 ? ' dp-open' : '') + '" data-id="' + esc(p.id) + '"><div class="lm" data-a="inv"><b>' + esc(patName(p.rm)) + (s > 0 ? ' <span class="chip red">Belum lunas • sisa ' + rp(s) + '</span>' : '') + '</b><span class="mut">' + esc(p.inv) + ' • ' + fmtD(p.tanggal) + ' • ' + (ref ? 'Refund' : (p.jenis === 'dp' ? 'DP' : 'Lunas')) + ' • ' + (p.metode === 'transfer' ? 'Transfer' : 'Tunai') + '</span></div>' +
           '<div class="lp ' + (ref ? 'neg' : '') + '">' + (ref ? '− ' : '') + rp(p.jumlah) + '</div><button class="icon-btn" data-a="edit" aria-label="Edit">' + ic('pencil') + '</button>' + (admin ? '<button class="icon-btn del" data-a="del" aria-label="Hapus">' + ic('trash') + '</button>' : '') + '</div>';
       }).join('') : '<div class="empty">Belum ada transaksi pada bulan ini.</div>') + '</div>';
     $('#bm').onchange = function () { if (this.value) { state.bm = this.value; renderTrx(); } };
@@ -1357,7 +2162,7 @@
   /* ---- invoice (gambar) ---- */
   function drawInvoice(p) {
     return new Promise(function (res) {
-      var im = new Image(); im.onload = go; im.onerror = go; im.src = 'logo.png';
+      var im = new Image(); im.onload = go; im.onerror = go; im.src = LOGO;
       function go() {
         var pat = findPatient(p.rm) || { nama: p.rm }, ref = p.tipe === 'refund', W = 800, items = ref ? [] : p.items;
         var group = (state.pay || []).filter(function (x) { return p.rmdId ? x.rmdId === p.rmdId : (p.paketId ? x.paketId === p.paketId : x.id === p.id); });
@@ -1368,7 +2173,7 @@
         var gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#1F6F9A'); gr.addColorStop(1, '#2FA37A'); g.fillStyle = gr; g.fillRect(0, 0, W, 150);
         g.fillStyle = '#fff'; g.beginPath(); g.arc(80, 75, 48, 0, 7); g.fill();
         if (im.width) { var s = 72 / Math.max(im.width, im.height); g.drawImage(im, 80 - im.width * s / 2, 75 - im.height * s / 2, im.width * s, im.height * s); }
-        g.fillStyle = '#fff'; g.font = 'bold 34px ' + F; g.fillText('SENTARA AKUPUNKTUR', 150, 72); g.font = '20px ' + F; g.fillText('Homecare Akupunktur & Bekam', 150, 104);
+        g.fillStyle = '#fff'; g.font = 'bold 34px ' + F; g.fillText(BRAND_UP, 150, 72); g.font = '20px ' + F; g.fillText(CFG.tagline || '', 150, 104);
         g.textAlign = 'right'; g.font = 'bold 28px ' + F; g.fillText(ref ? 'BUKTI REFUND' : 'INVOICE', W - 40, 72); g.font = '20px ' + F; g.fillText(p.inv, W - 40, 104); g.textAlign = 'left';
         var y = 200, row = function (k, v) { g.fillStyle = '#64748B'; g.font = '20px ' + F; g.fillText(k, 40, y); g.fillStyle = '#1B2B3C'; g.font = 'bold 22px ' + F; g.fillText(v, 220, y); y += 38; };
         row('Tanggal', fmtD(p.tanggal) + (timeOf(p.tanggal) ? ' • ' + timeOf(p.tanggal) : '')); row('Pasien', pat.nama); row('No. RM', p.rm); row('Metode', p.metode === 'transfer' ? 'Transfer' : 'Tunai');
@@ -1394,7 +2199,7 @@
     var w = openModal('Invoice ' + p.inv, '<div class="empty">Membuat invoice…</div>', { wide: true });
     var inv = await drawInvoice(p), body = $('#mBody', w); if (!body) return;
     var pat = findPatient(p.rm) || {}, wl = waLink(pat.wa);
-    var msg = (p.tipe === 'refund' ? 'Bukti refund ' : 'Invoice ') + p.inv + ' - Sentara Akupunktur\nPasien: ' + (pat.nama || p.rm) + '\n' + (p.tipe === 'refund' ? 'Refund: ' + rp(p.jumlah) : 'Total tagihan: ' + rp(p.tagihan) + '\nDibayar: ' + rp(inv.paid) + (inv.sisa > 0 ? '\nSisa: ' + rp(inv.sisa) : '\nStatus: LUNAS')) + '\nTerima kasih 🙏';
+    var msg = (p.tipe === 'refund' ? 'Bukti refund ' : 'Invoice ') + p.inv + ' - ' + BRAND + '\nPasien: ' + (pat.nama || p.rm) + '\n' + (p.tipe === 'refund' ? 'Refund: ' + rp(p.jumlah) : 'Total tagihan: ' + rp(p.tagihan) + '\nDibayar: ' + rp(inv.paid) + (inv.sisa > 0 ? '\nSisa: ' + rp(inv.sisa) : '\nStatus: LUNAS')) + '\nTerima kasih 🙏';
     body.innerHTML = '<img class="invimg" src="' + inv.url + '" alt="Invoice ' + esc(p.inv) + '"><div class="inv-act"><button class="btn btn-soft" id="ivCopy">Salin gambar</button><button class="btn btn-grad" id="ivWa"' + (wl ? '' : ' disabled') + '>' + ic('phone') + ' Kirim WhatsApp</button><button class="btn btn-gray" id="ivDl">Simpan</button></div>' +
       (wl ? '' : '<p class="hint">Pasien belum memiliki nomor WhatsApp.</p>') + '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button></div>';
     var copyImg = function () {
@@ -1411,7 +2216,7 @@
       if (IS_HUAWEI) { // khusus Huawei: simpan gambar ke Google Drive lalu buka tautan unduhannya
         var sb = this; busy(sb, true, 'Menyimpan…');
         api('inv.upload', { inv: p.inv, dataUrl: inv.url }).then(function (r) {
-          busy(sb, false); toast('Tersimpan di Google Drive (folder Sentara - Invoice). Membuka unduhan…');
+          busy(sb, false); toast('Tersimpan di Google Drive (folder Invoice Klinik). Membuka unduhan…');
           setTimeout(function () { var wn = window.open(r.dl, '_blank'); if (!wn) window.location.href = r.dl; }, 700);
         }).catch(function (er) { busy(sb, false); toast('Gagal menyimpan ke Drive: ' + er.message, true); huaweiViewer(inv.blob, inv.url, p.inv); });
         return;
@@ -1521,7 +2326,7 @@
   /* ================= TAHAP 4: LAPORAN, BACKUP, PEMULIHAN, PENYEMPURNAAN ================= */
   state.trash = null; state.backups = null; state.rpm = nowLocal().slice(0, 7); state.stamp = Date.now();
 
-  var CACHE_KEYS = ['patients', 'records', 'paket', 'pay', 'exp', 'kritik', 'layanan', 'kasus'];
+  var CACHE_KEYS = ['patients', 'records', 'paket', 'pay', 'exp', 'kritik', 'layanan', 'kasus', 'stok', 'terapis', 'komisi', 'booking'];
   function dropCache() { CACHE_KEYS.forEach(function (k) { state[k] = null; }); state.stamp = Date.now(); }
   function staleCheck() { if (Date.now() - (state.stamp || 0) > 45000) dropCache(); }
   function refreshAll() { dropCache(); toast('Data dimuat ulang.'); loadPage(); }
@@ -1611,7 +2416,7 @@
     var a = $('#reportArea'); if (!a || !state.pay) return;
     var R = reportData(state.rpm), p = state.rpm.split('-'), judul = BLN[+p[1] - 1] + ' ' + p[0];
     var tbl = function (rows, empty) { return rows.length ? '<table class="tbl">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td style="text-align:right"><b>' + esc(r[1]) + '</b></td></tr>'; }).join('') + '</table>' : '<p class="hint">' + empty + '</p>'; };
-    a.innerHTML = '<div class="card rep"><div class="rep-h"><img src="logo.png" alt=""><div><b>SENTARA AKUPUNKTUR</b><span>Laporan Bulanan • ' + esc(judul) + '</span></div></div>' +
+    a.innerHTML = '<div class="card rep"><div class="rep-h"><img src="' + esc(LOGO) + '" alt=""><div><b>' + esc(BRAND_UP) + '</b><span>Laporan Bulanan • ' + esc(judul) + '</span></div></div>' +
       stats([['Pendapatan bersih', rp(R.bersih), 'pos'], ['Pengeluaran', rp(R.keluar), 'neg'], ['Laba / rugi', rp(R.laba), R.laba < 0 ? 'neg' : 'pos']]) +
       '<h4 class="dh">Keuangan</h4>' + tbl([['Pemasukan tunai', rp(R.tunai)], ['Pemasukan transfer', rp(R.transfer)], ['Refund', '− ' + rp(R.refund)], ['Pendapatan bersih', rp(R.bersih)], ['Pengeluaran', '− ' + rp(R.keluar)], ['Laba / rugi', rp(R.laba)]], '') +
       '<h4 class="dh">Kunjungan & pasien</h4>' + tbl([['Total tindakan', R.recs.length], ['Selesai', R.selesai], ['Masih terjadwal', R.jadwal], ['Pasien yang berkunjung', R.pasienUnik], ['Pasien baru terdaftar', R.baru], ['Paket aktif saat ini', R.paketAktif]], '') +
@@ -1622,23 +2427,25 @@
       '<p class="hint" style="margin-top:14px">Dicetak ' + esc(fmtTgl(nowLocal())) + '</p></div>';
   }
   function exportXlsx(R) {
-    var sum = [['Laporan Bulanan Sentara Akupunktur', R.ym], ['', ''], ['Pemasukan tunai', R.tunai], ['Pemasukan transfer', R.transfer], ['Refund', R.refund], ['Pendapatan bersih', R.bersih], ['Pengeluaran', R.keluar], ['Laba / rugi', R.laba], ['', ''],
+    var sum = [['Laporan Bulanan ' + BRAND, R.ym], ['', ''], ['Pemasukan tunai', R.tunai], ['Pemasukan transfer', R.transfer], ['Refund', R.refund], ['Pendapatan bersih', R.bersih], ['Pengeluaran', R.keluar], ['Laba / rugi', R.laba], ['', ''],
       ['Total tindakan', R.recs.length], ['Selesai', R.selesai], ['Masih terjadwal', R.jadwal], ['Pasien berkunjung', R.pasienUnik], ['Pasien baru', R.baru], ['Paket aktif', R.paketAktif], ['', ''], ['Layanan terbanyak', 'Jumlah']].concat(topList(R.lay, 20)).concat([['', ''], ['Kasus terbanyak', 'Jumlah']]).concat(topList(R.kasus, 20));
     var trx = [['Tanggal', 'Invoice', 'No. RM', 'Pasien', 'Jenis', 'Metode', 'Tagihan', 'Diskon', 'Jumlah', 'Catatan']].concat(R.pays.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (p) {
       return [p.tanggal.replace('T', ' '), p.inv, p.rm, patName(p.rm), p.tipe === 'refund' ? 'Refund' : p.jenis === 'dp' ? 'DP' : 'Lunas', p.metode === 'transfer' ? 'Transfer' : 'Tunai', p.tagihan, p.diskon, p.tipe === 'refund' ? -p.jumlah : p.jumlah, p.catatan || ''];
     }));
     var ex = [['Tanggal', 'Kategori', 'Keterangan', 'Metode', 'Jumlah']].concat(R.exps.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (e) { return [e.tanggal, e.kategori, e.ket, e.metode === 'transfer' ? 'Transfer' : 'Tunai', e.jumlah]; }));
     var kj = [['Tanggal', 'No. RM', 'Pasien', 'Kasus', 'Layanan', 'Status']].concat(R.recs.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (r) { return [r.tanggal.replace('T', ' '), r.rm, patName(r.rm), r.kasus || '', layNames(r), (STATUS[r.status || 'terjadwal'] || STATUS.terjadwal)[0]]; }));
-    download(xlsx([{ name: 'Ringkasan', rows: sum, widths: [34, 20], boldRows: [0, 16, 17 + topList(R.lay, 20).length + 1] }, { name: 'Transaksi', rows: trx, boldRows: [0] }, { name: 'Pengeluaran', rows: ex, boldRows: [0] }, { name: 'Kunjungan', rows: kj, boldRows: [0], widths: [18, 14, 24, 28, 34, 12] }]), 'Laporan-Sentara-' + R.ym + '.xlsx');
+    download(xlsx([{ name: 'Ringkasan', rows: sum, widths: [34, 20], boldRows: [0, 16, 17 + topList(R.lay, 20).length + 1] }, { name: 'Transaksi', rows: trx, boldRows: [0] }, { name: 'Pengeluaran', rows: ex, boldRows: [0] }, { name: 'Kunjungan', rows: kj, boldRows: [0], widths: [18, 14, 24, 28, 34, 12] }]), 'Laporan-' + BRAND.replace(/[^A-Za-z0-9]+/g, '-') + '-' + R.ym + '.xlsx');
     toast('File Excel diunduh.');
   }
 
   /* ---- BACKUP & PEMULIHAN ---- */
   function pageBackup() {
     var v = $('#view');
-    v.innerHTML = '<div id="bkroot"><div class="card plain" style="padding:16px"><b>Backup data</b><p class="hint" style="margin:6px 0 12px">Salinan seluruh Google Sheet disimpan di folder "Sentara - Backup" pada Google Drive Anda (14 salinan terbaru dipertahankan). Backup otomatis harian aktif setelah fungsi <b>T4_setupBackup</b> dijalankan sekali di Apps Script.</p><button class="btn btn-grad btn-block" id="bkMake">' + ic('lock') + ' Buat Backup Sekarang</button></div>' +
+    v.innerHTML = '<div id="bkroot"><div class="card plain" style="padding:16px"><b>Backup data</b><p class="hint" style="margin:6px 0 12px">Salinan seluruh Google Sheet disimpan di folder "Backup" pada Google Drive Anda (14 salinan terbaru dipertahankan). Backup otomatis harian aktif setelah fungsi <b>T4_setupBackup</b> dijalankan sekali di Apps Script.</p><button class="btn btn-grad btn-block" id="bkMake">' + ic('lock') + ' Buat Backup Sekarang</button></div>' +
       '<h3 class="sec">Riwayat backup</h3><div class="card plain" id="bkList"><div class="empty">Memuat…</div></div>' +
-      '<h3 class="sec">Data terhapus</h3><p class="hint" style="margin:0 0 8px">Data yang dihapus tidak hilang dari Sheet dan bisa dipulihkan di sini.</p><div class="card plain" id="trList"><div class="empty">Memuat…</div></div></div>';
+      '<h3 class="sec">Data terhapus</h3><p class="hint" style="margin:0 0 8px">Data yang dihapus tidak hilang dari Sheet dan bisa dipulihkan di sini.</p><div class="card plain" id="trList"><div class="empty">Memuat…</div></div>' +
+      '<h3 class="sec">Reset data</h3><div class="card plain" style="padding:16px"><p class="hint" style="margin:0 0 12px">Mengosongkan semua data pasien & transaksi, misalnya setelah selesai mencoba aplikasi. Backup dibuat otomatis sebelum reset.</p><button class="btn btn-red btn-block" id="rsBtn">' + ic('trash') + ' Reset Data</button></div></div>';
+    $('#rsBtn').onclick = resetModal;
     $('#bkMake').onclick = async function () {
       busy(this, true, 'Membuat backup…');
       try { var b = await api('backup.make'); state.backups = null; toast('Backup dibuat: ' + b.nama); pageBackup(); } catch (e) { busy(this, false); toast(e.message, true); }
@@ -1675,7 +2482,9 @@
   })();
 
   /* ---------- start ---------- */
-  function render() { if (state.user) renderShell(); else renderLogin(); }
+  function render() { if (isBooking()) renderBooking(); else if (!API) renderConnect(); else if (state.user) renderShell(); else renderLogin(); }
+  window.addEventListener('hashchange', function () { if (isBooking()) renderBooking(); else if (!$('#drawer')) render(); });
+  loadBrand();
   render();
 
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
