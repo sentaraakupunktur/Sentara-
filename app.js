@@ -939,7 +939,7 @@
       o.foto = delFoto ? '' : (r.foto || '');
       o.setuju = (o.setuju || []).length > 0;
       o.body = marks.slice();
-      o.bahan = bahanRead(form); o.terapis = $('#rfTer') ? $('#rfTer').value : (r.terapis || '');
+      o.bahan = bahanRead(form); o.terapis = $('#rfTer') ? $('#rfTer').value : (r.terapis || ''); o.terapis2 = $('#rfTer2') ? $('#rfTer2').value : (r.terapis2 || ''); if (o.terapis2 && o.terapis2 === o.terapis) o.terapis2 = '';
       if (!$('#rfTer') || !(state.stok || []).length) { if (r.bahan && !(state.stok || []).length) o.bahan = r.bahan; }
       o.ttd = r.ttd || ''; o.ttdWaktu = r.ttdWaktu || '';
       var sigNew = sig && sig.used();
@@ -1095,7 +1095,10 @@
     var opts = '<option value="">— Pilih terapis —</option>' + tl.map(function (t) { return '<option value="' + esc(t.username) + '"' + (t.username === cur ? ' selected' : '') + '>' + esc(t.nama) + '</option>'; }).join('');
     if (cur && !tl.some(function (t) { return t.username === cur; })) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur) + '</option>';
     var items = state.stok || [];
+    var cur2 = r.terapis2 || '', opts2 = '<option value="">— Tidak ada —</option>' + tl.map(function (t) { return '<option value="' + esc(t.username) + '"' + (t.username === cur2 ? ' selected' : '') + '>' + esc(t.nama) + '</option>'; }).join('');
+    if (cur2 && !tl.some(function (t) { return t.username === cur2; })) opts2 += '<option value="' + esc(cur2) + '" selected>' + esc(cur2) + '</option>';
     return '<div class="f-row"><label>Terapis yang menangani</label><select id="rfTer">' + opts + '</select></div>' +
+      '<div class="f-row"><label>Terapis ke-2 (jika kunjungan dilakukan 2 terapis)</label><select id="rfTer2">' + opts2 + '</select></div>' +
       (items.length ? '<div class="f-row"><label>Bahan terpakai (stok berkurang otomatis)</label><div class="bh">' + items.map(function (s) {
         return '<label class="bh-i"><span>' + esc(s.nama) + '<small>sisa ' + s.stok + ' ' + esc(s.satuan) + '</small></span><input type="number" inputmode="numeric" min="0" step="1" data-bh="' + esc(s.id) + '" data-std="' + s.perSesi + '" value="' + (used[s.id] || '') + '" placeholder="0"></label>';
       }).join('') + '</div><button type="button" class="btn btn-sm btn-soft" id="bhStd" style="margin-top:8px">Isi jumlah standar per sesi</button></div>' : '<p class="hint">Belum ada data stok alat. Admin bisa menambahkannya di menu Stok Alat.</p>');
@@ -1110,7 +1113,7 @@
   }
   function bahanDetail(r) {
     var b = r.bahan || [];
-    return '<h4 class="dh">Terapis & bahan</h4><dl class="kv"><dt>Terapis</dt><dd>' + esc(terapisName(r.terapis) || '-') + '</dd><dt>Bahan</dt><dd>' +
+    return '<h4 class="dh">Terapis & bahan</h4><dl class="kv"><dt>Terapis</dt><dd>' + esc(terapisName(r.terapis) || '-') + (r.terapis2 ? ' & ' + esc(terapisName(r.terapis2)) : '') + '</dd><dt>Bahan</dt><dd>' +
       (b.length ? b.map(function (x) { var s = (state.stok || []).filter(function (y) { return y.id === x.id; })[0]; return esc((s && s.nama) || x.nama || x.id) + ' × ' + x.jml; }).join('<br>') : '-') + '</dd></dl>';
   }
 
@@ -1200,9 +1203,9 @@
     var by = {};
     (state.records || []).forEach(function (r) {
       if (r.status !== 'selesai' || dayOf(r.tanggal).slice(0, 7) !== month) return;
-      var k = r.terapis || '', g = by[k] = by[k] || { visit: 0, pend: 0, list: [] };
-      var pend = Math.round(paid[r.id] || 0);
-      g.visit++; g.pend += pend; g.list.push({ r: r, pend: pend });
+      var ts = [r.terapis, r.terapis2].filter(function (x, i, arr) { return x && arr.indexOf(x) === i; }); if (!ts.length) ts = [''];
+      var pend = Math.round((paid[r.id] || 0) / ts.length);   // 2 terapis: pendapatan visit dibagi rata
+      ts.forEach(function (k) { var g = by[k] = by[k] || { visit: 0, pend: 0, list: [] }; g.visit++; g.pend += pend; g.list.push({ r: r, pend: pend }); });
     });
     return by;
   }
@@ -1217,25 +1220,25 @@
       return '<div class="card km-i" data-u="' + esc(u.username) + '"><div class="st-h"><b>' + esc(u.nama) + '</b><span><button class="btn btn-gray btn-sm" data-ka="set">Atur komisi</button></span></div>' +
         '<div class="km-g"><span>Visit selesai<b>' + g.visit + '</b></span><span>Pendapatan<b>' + rp(g.pend) + '</b></span><span>Komisi<b class="pos">' + rp(kom) + '</b></span></div>' +
         '<p class="hint" style="margin:6px 0 0">Aturan: ' + (u.nilai ? (u.tipe === 'rp' ? rp(u.nilai) + ' per visit selesai' : u.nilai + '% dari pendapatan tindakan') : 'belum diatur') + '</p>' +
-        (g.list.length ? '<details class="km-d"><summary>Rincian ' + g.list.length + ' visit</summary>' + g.list.sort(function (a, b) { return a.r.tanggal < b.r.tanggal ? -1 : 1; }).map(function (x) { return '<div class="km-r"><span>' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(patName(x.r.rm)) + '</span><b>' + rp(x.pend) + ' <button class="btn btn-gray btn-sm" data-kv="' + esc(x.r.id) + '" style="color:#c0392b;padding:2px 8px">Hapus</button></b></div>'; }).join('') + '</details>' : '') + '</div>';
+        (g.list.length ? '<details class="km-d"><summary>Rincian ' + g.list.length + ' visit</summary>' + g.list.sort(function (a, b) { return a.r.tanggal < b.r.tanggal ? -1 : 1; }).map(function (x) { return '<div class="km-r"><span>' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(patName(x.r.rm)) + '</span><b>' + rp(x.pend) + ' <button class="btn btn-gray btn-sm" data-kv="' + esc(x.r.id) + '" data-ku="' + esc(u.username) + '" style="color:#c0392b;padding:2px 8px">Hapus</button></b></div>'; }).join('') + '</details>' : '') + '</div>';
     }).join('');
     var none = by[''];
     root.innerHTML = stats([['Total visit selesai', String(totV + (none ? none.visit : 0))], ['Total komisi', rp(tot), 'pos']]) + rows +
       (none ? '<div class="card empty" style="text-align:left">' + none.visit + ' visit selesai belum ada terapisnya. Buka Rekam Medis, edit tindakannya, lalu pilih terapis di bagian 13.</div>' : '') +
       '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan (sesuai transaksi pembayaran). Sesi paket tidak ditambah harga per sesi.</p>';
     root.onclick = function (e) {
-      var v = e.target.closest('[data-kv]'); if (v) { komisiHapus(v.dataset.kv, v); return; }
+      var v = e.target.closest('[data-kv]'); if (v) { komisiHapus(v.dataset.kv, v.dataset.ku, v); return; }
       var b = e.target.closest('[data-ka]'); if (!b) return;
       var u = state.komisi.filter(function (x) { return x.username === b.closest('.km-i').dataset.u; })[0]; if (!u) return;
       komisiForm(u);
     };
   }
-  async function komisiHapus(id, btn) {
-    if (!confirm('Hapus komisi visit ini?\n\nNama petugas pada rekam medis visit ini dikosongkan. Visit lain tidak berubah.')) return;
+  async function komisiHapus(id, un, btn) {
+    if (!confirm('Hapus komisi visit ini?\n\nNama petugas ini pada rekam medis visit ini dikosongkan. Visit lain tidak berubah.')) return;
     btn.disabled = true;
     try {
-      await api('komisi.delete', { rmdId: id });
-      (state.records || []).forEach(function (x) { if (x.id === id) x.terapis = ''; });
+      await api('komisi.delete', { rmdId: id, username: un });
+      (state.records || []).forEach(function (x) { if (x.id === id) { if (x.terapis === un) { x.terapis = x.terapis2 || ''; x.terapis2 = ''; } else if (x.terapis2 === un) x.terapis2 = ''; } });
       renderKomisi(); toast('Komisi visit dihapus.');
     } catch (er) { btn.disabled = false; toast(er.message, true); }
   }
@@ -2427,6 +2430,10 @@
       else { R[p.metode === 'transfer' ? 'transfer' : 'tunai'] += p.jumlah; R.hari[dayOf(p.tanggal)] = (R.hari[dayOf(p.tanggal)] || 0) + p.jumlah; }
     });
     exps.forEach(function (e) { R.keluar += e.jumlah; R.kat[e.kategori] = (R.kat[e.kategori] || 0) + e.jumlah; });
+    /* komisi terapis bulan ini dihitung sebagai pengeluaran */
+    var kb = komisiCalc(ym); R.komisi = 0; R.komisiDet = [];
+    (state.komisi || []).forEach(function (u) { var g = kb[u.username]; if (!g) return; var kom = u.tipe === 'rp' ? u.nilai * g.visit : Math.round(g.pend * u.nilai / 100); if (kom > 0) { R.komisi += kom; R.komisiDet.push([u.nama, kom]); } });
+    if (R.komisi) { R.keluar += R.komisi; R.kat['Komisi terapis'] = (R.kat['Komisi terapis'] || 0) + R.komisi; }
     recs.forEach(function (r) { (r.layanan || []).forEach(function (l) { R.lay[l.nama] = (R.lay[l.nama] || 0) + 1; }); if (r.kasus) R.kasus[r.kasus] = (R.kasus[r.kasus] || 0) + 1; });
     R.masuk = R.tunai + R.transfer; R.bersih = R.masuk - R.refund; R.laba = R.bersih - R.keluar;
     R.selesai = recs.filter(function (r) { return (r.status || 'terjadwal') === 'selesai'; }).length; R.jadwal = recs.length - R.selesai;
@@ -2440,7 +2447,7 @@
     var v = $('#view');
     v.innerHTML = '<div class="card toolbar no-print"><div class="f-row" style="margin:0;flex:1;min-width:150px"><input class="inp" type="month" id="rpm" value="' + state.rpm + '" aria-label="Bulan laporan"></div>' +
       '<button class="btn btn-soft" id="rpX">' + ic('file') + ' Unduh Excel</button><button class="btn btn-grad" id="rpP">' + ic('clip') + ' Cetak / PDF</button></div><div id="reportArea"><div class="card empty">Memuat data laporan…</div></div>';
-    Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list'), ensure('pay', 'pay.list'), ensure('exp', 'exp.list'), ensure('paket', 'paket.list')]).then(function () { if (state.page === 'laporan' && $('#reportArea')) renderLaporan(); })
+    Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list'), ensure('pay', 'pay.list'), ensure('exp', 'exp.list'), ensure('paket', 'paket.list'), ensureSoft('komisi', 'komisi.list')]).then(function () { if (state.page === 'laporan' && $('#reportArea')) renderLaporan(); })
       .catch(function (e) { if (state.page === 'laporan' && $('#reportArea')) loadErr($('#reportArea'), e.message, pageLaporan); });
     $('#rpm').onchange = function () { if (this.value) { state.rpm = this.value; if (state.records) renderLaporan(); } };
     $('#rpP').onclick = function () { if (!state.pay) return; document.body.classList.add('printing'); setTimeout(function () { window.print(); setTimeout(function () { document.body.classList.remove('printing'); }, 400); }, 50); };
@@ -2452,7 +2459,8 @@
     var tbl = function (rows, empty) { return rows.length ? '<table class="tbl">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td style="text-align:right"><b>' + esc(r[1]) + '</b></td></tr>'; }).join('') + '</table>' : '<p class="hint">' + empty + '</p>'; };
     a.innerHTML = '<div class="card rep"><div class="rep-h"><img src="' + esc(LOGO) + '" alt=""><div><b>' + esc(BRAND_UP) + '</b><span>Laporan Bulanan • ' + esc(judul) + '</span></div></div>' +
       stats([['Pendapatan bersih', rp(R.bersih), 'pos'], ['Pengeluaran', rp(R.keluar), 'neg'], ['Laba / rugi', rp(R.laba), R.laba < 0 ? 'neg' : 'pos']]) +
-      '<h4 class="dh">Keuangan</h4>' + tbl([['Pemasukan tunai', rp(R.tunai)], ['Pemasukan transfer', rp(R.transfer)], ['Refund', '− ' + rp(R.refund)], ['Pendapatan bersih', rp(R.bersih)], ['Pengeluaran', '− ' + rp(R.keluar)], ['Laba / rugi', rp(R.laba)]], '') +
+      '<h4 class="dh">Keuangan</h4>' + tbl([['Pemasukan tunai', rp(R.tunai)], ['Pemasukan transfer', rp(R.transfer)], ['Refund', '− ' + rp(R.refund)], ['Pendapatan bersih', rp(R.bersih)], ['Pengeluaran (termasuk komisi terapis)', '− ' + rp(R.keluar)], ['Laba / rugi', rp(R.laba)]], '') +
+      (R.komisiDet.length ? '<h4 class="dh">Komisi terapis (masuk pengeluaran)</h4>' + tbl(R.komisiDet.map(function (x) { return [x[0], rp(x[1])]; }).concat([['Total komisi', rp(R.komisi)]]), '') : '') +
       '<h4 class="dh">Kunjungan & pasien</h4>' + tbl([['Total tindakan', R.recs.length], ['Selesai', R.selesai], ['Masih terjadwal', R.jadwal], ['Pasien yang berkunjung', R.pasienUnik], ['Pasien baru terdaftar', R.baru], ['Paket aktif saat ini', R.paketAktif]], '') +
       '<h4 class="dh">Layanan terbanyak</h4>' + tbl(topList(R.lay).map(function (x) { return [x[0], x[1] + 'x']; }), 'Belum ada data.') +
       '<h4 class="dh">Kasus terbanyak</h4>' + tbl(topList(R.kasus).map(function (x) { return [x[0], x[1] + 'x']; }), 'Belum ada data.') +
@@ -2461,12 +2469,12 @@
       '<p class="hint" style="margin-top:14px">Dicetak ' + esc(fmtTgl(nowLocal())) + '</p></div>';
   }
   function exportXlsx(R) {
-    var sum = [['Laporan Bulanan ' + BRAND, R.ym], ['', ''], ['Pemasukan tunai', R.tunai], ['Pemasukan transfer', R.transfer], ['Refund', R.refund], ['Pendapatan bersih', R.bersih], ['Pengeluaran', R.keluar], ['Laba / rugi', R.laba], ['', ''],
+    var sum = [['Laporan Bulanan ' + BRAND, R.ym], ['', ''], ['Pemasukan tunai', R.tunai], ['Pemasukan transfer', R.transfer], ['Refund', R.refund], ['Pendapatan bersih', R.bersih], ['Pengeluaran (termasuk komisi terapis)', R.keluar], ['  - Komisi terapis', R.komisi], ['Laba / rugi', R.laba], ['', ''],
       ['Total tindakan', R.recs.length], ['Selesai', R.selesai], ['Masih terjadwal', R.jadwal], ['Pasien berkunjung', R.pasienUnik], ['Pasien baru', R.baru], ['Paket aktif', R.paketAktif], ['', ''], ['Layanan terbanyak', 'Jumlah']].concat(topList(R.lay, 20)).concat([['', ''], ['Kasus terbanyak', 'Jumlah']]).concat(topList(R.kasus, 20));
     var trx = [['Tanggal', 'Invoice', 'No. RM', 'Pasien', 'Jenis', 'Metode', 'Tagihan', 'Diskon', 'Jumlah', 'Catatan']].concat(R.pays.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (p) {
       return [p.tanggal.replace('T', ' '), p.inv, p.rm, patName(p.rm), p.tipe === 'refund' ? 'Refund' : p.jenis === 'dp' ? 'DP' : 'Lunas', p.metode === 'transfer' ? 'Transfer' : 'Tunai', p.tagihan, p.diskon, p.tipe === 'refund' ? -p.jumlah : p.jumlah, p.catatan || ''];
     }));
-    var ex = [['Tanggal', 'Kategori', 'Keterangan', 'Metode', 'Jumlah']].concat(R.exps.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (e) { return [e.tanggal, e.kategori, e.ket, e.metode === 'transfer' ? 'Transfer' : 'Tunai', e.jumlah]; }));
+    var ex = [['Tanggal', 'Kategori', 'Keterangan', 'Metode', 'Jumlah']].concat(R.exps.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (e) { return [e.tanggal, e.kategori, e.ket, e.metode === 'transfer' ? 'Transfer' : 'Tunai', e.jumlah]; })).concat(R.komisiDet.map(function (k) { return [R.ym, 'Komisi terapis', k[0], '-', k[1]]; }));
     var kj = [['Tanggal', 'No. RM', 'Pasien', 'Kasus', 'Layanan', 'Status']].concat(R.recs.slice().sort(function (a, b) { return a.tanggal < b.tanggal ? -1 : 1; }).map(function (r) { return [r.tanggal.replace('T', ' '), r.rm, patName(r.rm), r.kasus || '', layNames(r), (STATUS[r.status || 'terjadwal'] || STATUS.terjadwal)[0]]; }));
     download(xlsx([{ name: 'Ringkasan', rows: sum, widths: [34, 20], boldRows: [0, 16, 17 + topList(R.lay, 20).length + 1] }, { name: 'Transaksi', rows: trx, boldRows: [0] }, { name: 'Pengeluaran', rows: ex, boldRows: [0] }, { name: 'Kunjungan', rows: kj, boldRows: [0], widths: [18, 14, 24, 28, 34, 12] }]), 'Laporan-' + BRAND.replace(/[^A-Za-z0-9]+/g, '-') + '-' + R.ym + '.xlsx');
     toast('File Excel diunduh.');
