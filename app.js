@@ -1201,7 +1201,7 @@
     (state.records || []).forEach(function (r) {
       if (r.status !== 'selesai' || dayOf(r.tanggal).slice(0, 7) !== month) return;
       var k = r.terapis || '', g = by[k] = by[k] || { visit: 0, pend: 0, list: [] };
-      var pend = Math.round((paid[r.id] || 0) + (pkSesi[r.id] || 0));
+      var pend = Math.round(paid[r.id] || 0);
       g.visit++; g.pend += pend; g.list.push({ r: r, pend: pend });
     });
     return by;
@@ -1214,30 +1214,29 @@
       var g = by[u.username] || { visit: 0, pend: 0, list: [] };
       var kom = u.tipe === 'rp' ? u.nilai * g.visit : Math.round(g.pend * u.nilai / 100);
       tot += kom; totV += g.visit;
-      return '<div class="card km-i" data-u="' + esc(u.username) + '"><div class="st-h"><b>' + esc(u.nama) + '</b><span><button class="btn btn-gray btn-sm" data-ka="set">Atur komisi</button> <button class="btn btn-gray btn-sm" data-ka="del" style="color:#c0392b">Hapus</button></span></div>' +
+      return '<div class="card km-i" data-u="' + esc(u.username) + '"><div class="st-h"><b>' + esc(u.nama) + '</b><span><button class="btn btn-gray btn-sm" data-ka="set">Atur komisi</button></span></div>' +
         '<div class="km-g"><span>Visit selesai<b>' + g.visit + '</b></span><span>Pendapatan<b>' + rp(g.pend) + '</b></span><span>Komisi<b class="pos">' + rp(kom) + '</b></span></div>' +
         '<p class="hint" style="margin:6px 0 0">Aturan: ' + (u.nilai ? (u.tipe === 'rp' ? rp(u.nilai) + ' per visit selesai' : u.nilai + '% dari pendapatan tindakan') : 'belum diatur') + '</p>' +
-        (g.list.length ? '<details class="km-d"><summary>Rincian ' + g.list.length + ' visit</summary>' + g.list.sort(function (a, b) { return a.r.tanggal < b.r.tanggal ? -1 : 1; }).map(function (x) { return '<div class="km-r"><span>' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(patName(x.r.rm)) + '</span><b>' + rp(x.pend) + '</b></div>'; }).join('') + '</details>' : '') + '</div>';
+        (g.list.length ? '<details class="km-d"><summary>Rincian ' + g.list.length + ' visit</summary>' + g.list.sort(function (a, b) { return a.r.tanggal < b.r.tanggal ? -1 : 1; }).map(function (x) { return '<div class="km-r"><span>' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(patName(x.r.rm)) + '</span><b>' + rp(x.pend) + ' <button class="btn btn-gray btn-sm" data-kv="' + esc(x.r.id) + '" style="color:#c0392b;padding:2px 8px">Hapus</button></b></div>'; }).join('') + '</details>' : '') + '</div>';
     }).join('');
     var none = by[''];
     root.innerHTML = stats([['Total visit selesai', String(totV + (none ? none.visit : 0))], ['Total komisi', rp(tot), 'pos']]) + rows +
       (none ? '<div class="card empty" style="text-align:left">' + none.visit + ' visit selesai belum ada terapisnya. Buka Rekam Medis, edit tindakannya, lalu pilih terapis di bagian 13.</div>' : '') +
-      '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan, ditambah harga per sesi bila memakai paket.</p>';
+      '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan (sesuai transaksi pembayaran). Sesi paket tidak ditambah harga per sesi.</p>';
     root.onclick = function (e) {
+      var v = e.target.closest('[data-kv]'); if (v) { komisiHapus(v.dataset.kv, v); return; }
       var b = e.target.closest('[data-ka]'); if (!b) return;
       var u = state.komisi.filter(function (x) { return x.username === b.closest('.km-i').dataset.u; })[0]; if (!u) return;
-      if (b.dataset.ka === 'del') { komisiHapus(u, b); return; }
       komisiForm(u);
     };
   }
-  async function komisiHapus(u, btn) {
-    if (!confirm('Hapus komisi "' + u.nama + '"?\n\nAturan komisinya dihapus dan nama petugas ini dikosongkan dari semua rekam medis. Akun login petugas tidak dihapus.')) return;
+  async function komisiHapus(id, btn) {
+    if (!confirm('Hapus komisi visit ini?\n\nNama petugas pada rekam medis visit ini dikosongkan. Visit lain tidak berubah.')) return;
     btn.disabled = true;
     try {
-      var r = await api('komisi.delete', { username: u.username });
-      u.tipe = 'persen'; u.nilai = 0;
-      (state.records || []).forEach(function (x) { if (x.terapis === u.username) x.terapis = ''; });
-      renderKomisi(); toast('Komisi dihapus' + (r && r.rekam ? ', ' + r.rekam + ' rekam medis dikosongkan.' : '.'));
+      await api('komisi.delete', { rmdId: id });
+      (state.records || []).forEach(function (x) { if (x.id === id) x.terapis = ''; });
+      renderKomisi(); toast('Komisi visit dihapus.');
     } catch (er) { btn.disabled = false; toast(er.message, true); }
   }
   function komisiForm(u) {
