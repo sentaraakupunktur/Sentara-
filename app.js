@@ -1204,7 +1204,7 @@
     (state.records || []).forEach(function (r) {
       if (r.status !== 'selesai' || dayOf(r.tanggal).slice(0, 7) !== month) return;
       var ts = [r.terapis, r.terapis2].filter(function (x, i, arr) { return x && arr.indexOf(x) === i; }); if (!ts.length) ts = [''];
-      var pend = Math.round((paid[r.id] || 0) / ts.length);   // 2 terapis: pendapatan visit dibagi rata
+      var pend = Math.round(paid[r.id] || 0);   // 2 terapis: tiap terapis persen dihitung dari pendapatan awal visit (tidak dibagi); terapis nominal dapat nominalnya
       ts.forEach(function (k) { var g = by[k] = by[k] || { visit: 0, pend: 0, list: [] }; g.visit++; g.pend += pend; g.list.push({ r: r, pend: pend }); });
     });
     return by;
@@ -1225,7 +1225,7 @@
     var none = by[''];
     root.innerHTML = stats([['Total visit selesai', String(totV + (none ? none.visit : 0))], ['Total komisi', rp(tot), 'pos']]) + rows +
       (none ? '<div class="card empty" style="text-align:left">' + none.visit + ' visit selesai belum ada terapisnya. Buka Rekam Medis, edit tindakannya, lalu pilih terapis di bagian 13.</div>' : '') +
-      '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan (sesuai transaksi pembayaran). Sesi paket tidak ditambah harga per sesi.</p>';
+      '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan (sesuai transaksi pembayaran). Sesi paket tidak ditambah harga per sesi. Bila visit dilakukan 2 terapis, komisi persen tiap terapis dihitung dari pendapatan awal visit, sedangkan terapis bernominal tetap mendapat nominalnya.</p>';
     root.onclick = function (e) {
       var v = e.target.closest('[data-kv]'); if (v) { komisiHapus(v.dataset.kv, v.dataset.ku, v); return; }
       var b = e.target.closest('[data-ka]'); if (!b) return;
