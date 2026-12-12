@@ -731,7 +731,7 @@
   function nowLocal() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
   async function ensure(key, action) { if (!state[key]) state[key] = await api(action); return state[key]; }
   function patName(rm) { var p = findPatient(rm); return p ? p.nama : '(pasien dihapus)'; }
-  function layNames(r) { return (r.layanan || []).map(function (l) { return l.nama; }).join(', '); }
+  function layNames(r) { var n = (r.layanan || []).map(function (l) { return l.nama; }); if (r.paketNama) n.unshift('Paket: ' + r.paketNama); return n.join(', '); }
   function stChip(s) { var x = STATUS[s] || STATUS.terjadwal; return '<span class="chip ' + x[1] + '">' + x[0] + '</span>'; }
   function upsert(list, r, key) { var i = list.findIndex(function (x) { return x[key] === r[key]; }); if (i > -1) list[i] = r; else list.unshift(r); }
   function loadErr(el, msg, retry) { el.innerHTML = errBox(msg); el.querySelector('[data-retry]').onclick = retry; }
@@ -834,7 +834,7 @@
     r = r || {};
     var edit = !!r.id, v = $('#view');
     v.innerHTML = '<div class="empty">Memuat formulir…</div>';
-    try { await Promise.all([ensure('patients', 'patients.list'), ensure('kasus', 'kasus.list'), ensure('layanan', 'layanan.list'), ensureSoft('stok', 'stok.list'), ensureSoft('terapis', 'terapis.list')]); }
+    try { await Promise.all([ensure('patients', 'patients.list'), ensure('kasus', 'kasus.list'), ensure('layanan', 'layanan.list'), ensureSoft('stok', 'stok.list'), ensureSoft('terapis', 'terapis.list'), ensureSoft('paket', 'paket.list')]); }
     catch (e) { return loadErr(v, e.message, function () { recForm(r); }); }
     var pat = r.rm ? findPatient(r.rm) : null;
     var layOn = (r.layanan || []).map(function (l) { return l.id; });
@@ -848,7 +848,8 @@
       det('1. Data Tindakan', fT('tanggal', 'Tanggal & waktu tindakan *', r.tanggal || nowLocal(), '', 'datetime-local') +
         '<div class="f-row"><label>Pasien (nomor RM / nama) *</label><input class="inp" name="pas" list="dlPas" placeholder="Ketik RM atau nama lalu pilih" autocomplete="off" value="' + esc(pat ? pat.rm + ' | ' + pat.nama : (r.rm || '')) + '"></div>' +
         '<div class="f-row"><label>Kasus</label><input class="inp" name="kasus" list="dlKasus" placeholder="Pilih dari daftar kasus atau tulis sendiri" autocomplete="off" value="' + esc(r.kasus || '') + '"></div>' +
-        '<div class="f-row"><label>Layanan terapi / paket</label>' + chips('layanan', state.layanan.filter(function (x) { return x.aktif !== false || layOn.indexOf(x.id) > -1; }).map(function (x) { return [x.id, x.nama + ' (' + rp(x.harga) + ')']; }), layOn) + '</div>' +
+        '<div class="f-row hidden" id="pkBox"></div>' +
+        '<div class="f-row"><label id="layLbl">Layanan terapi / paket</label>' + chips('layanan', state.layanan.filter(function (x) { return x.aktif !== false || layOn.indexOf(x.id) > -1; }).map(function (x) { return [x.id, x.nama + ' (' + rp(x.harga) + ')']; }), layOn) + '</div>' +
         '<div class="f-row"><label>Alat / teknik yang digunakan</label>' + chips('alat', ALAT, r.alat || []) + '</div>' +
         fA('saran', 'Saran / anjuran / pantangan', r.saran) + fA('rencana', 'Rencana terapi berikutnya', r.rencana), true) +
       det('2. Anamnesis', fA('keluhan', 'Keluhan utama', r.keluhan) + fA('operasi', 'Riwayat operasi / ring jantung', r.operasi) + fA('obat', 'Riwayat konsumsi obat', r.obat) + fA('alergi', 'Riwayat alergi', r.alergi) +
@@ -890,6 +891,20 @@
     var back = function () { pageRekam(); window.scrollTo(0, 0); };
     $('#rBack').onclick = back; $('#rCancel').onclick = back;
     form.addEventListener('click', function (e) { var h = e.target.closest('[data-help]'); if (h) helpModal(h.dataset.help); });
+    /* Paket terapi aktif: bila pasien punya paket, pilih paketnya (tidak perlu memilih layanan lagi, kecuali menambah treatment lain) */
+    var usedPk = edit ? (state.paket || []).filter(function (p) { return (p.riwayat || []).some(function (u) { return u.rmdId === r.id; }); })[0] : null;
+    var pkRender = function () {
+      var box = $('#pkBox'), rmv = String(form.elements.pas.value).split(' | ')[0].trim(), cur = form.elements.paketId ? form.elements.paketId.value : (r.paketId || '');
+      var lst = findPatient(rmv) ? activePaket(rmv) : [];
+      if (usedPk && usedPk.rm === rmv) { box.classList.remove('hidden'); box.innerHTML = '<label>Paket terapi</label><div class="note">Tindakan ini memakai paket <b>' + esc(usedPk.nama) + '</b> (' + usedPk.terpakai + '/' + usedPk.total + ' sesi terpakai). Untuk membatalkan, buka menu Layanan & Paket.</div><input type="hidden" name="paketId" value="' + esc(usedPk.id) + '">'; $('#layLbl').textContent = 'Layanan tambahan (hanya jika menambah treatment lain)'; return; }
+      if (!lst.length) { box.classList.add('hidden'); box.innerHTML = ''; $('#layLbl').textContent = 'Layanan terapi / paket'; return; }
+      if (cur === '' && !edit && !form.dataset.pkTouched) cur = lst[0].id;
+      box.classList.remove('hidden');
+      box.innerHTML = '<label>Paket terapi aktif</label><select name="paketId" id="pkSel"><option value="">Tidak memakai paket</option>' + lst.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === cur ? ' selected' : '') + '>' + esc(p.nama) + ' — sisa ' + (p.total - p.terpakai) + ' sesi (s.d. ' + fmtD(p.kedaluwarsa) + ')</option>'; }).join('') + '</select><p class="hint" id="pkHint" style="margin:4px 0 0"></p>';
+      var upd = function () { var on = !!$('#pkSel').value; form.dataset.pkTouched = '1'; $('#layLbl').textContent = on ? 'Layanan tambahan (hanya jika menambah treatment lain)' : 'Layanan terapi / paket'; $('#pkHint').textContent = on ? 'Satu sesi paket dipakai untuk tindakan ini. Pilih layanan di bawah hanya bila pasien menambah treatment lain.' : ''; };
+      $('#pkSel').onchange = upd; upd();
+    };
+    form.elements.pas.addEventListener('change', pkRender); form.elements.pas.addEventListener('input', pkRender); pkRender();
     form.elements.pas.addEventListener('change', function () {
       var p = findPatient(String(this.value).split(' | ')[0].trim()); $('#haidBox').classList.toggle('hidden', !!p && p.jk === 'L');
     });
@@ -919,6 +934,8 @@
       delete o.pas;
       o.id = r.id || ''; o.rm = pp.rm; o.status = r.status || 'terjadwal';
       o.layanan = state.layanan.filter(function (x) { return (o.layanan || []).indexOf(x.id) > -1; }).map(function (x) { return { id: x.id, nama: x.nama, harga: x.harga, sesi: x.sesi }; });
+      var pkId = (o.paketId || ''), pkRec = pkId ? (state.paket || []).filter(function (p) { return p.id === pkId; })[0] : null;
+      o.paketId = pkRec ? pkRec.id : ''; o.paketNama = pkRec ? pkRec.nama : '';
       o.foto = delFoto ? '' : (r.foto || '');
       o.setuju = (o.setuju || []).length > 0;
       o.body = marks.slice();
@@ -932,8 +949,14 @@
       try {
         if (newFoto) { var u = await api('rm.foto.upload', { dataUrl: newFoto }); o.foto = u.id; }
         if (sigNew) { var t = await api('rm.foto.upload', { dataUrl: sig.data() }); o.ttd = t.id; o.ttdWaktu = nowLocal(); }
-        var saved = await api('rm.save', o);
-        upsert(state.records, saved, 'id'); toast(edit ? 'Rekam medis diperbarui.' : 'Rekam medis tersimpan.'); back();
+        var saved = await api('rm.save', o), pkMsg = '';
+        if (pkRec && !(usedPk && usedPk.id === pkRec.id)) {
+          if (String(o.tanggal).slice(0, 10) <= nowLocal().slice(0, 10)) {   // tindakan hari ini / sudah lewat: sesi paket dipakai sekarang
+            try { await api('paket.use', { paketId: pkRec.id, rmdId: saved.id }); invalidate(); pkMsg = ' Sesi paket terpakai.'; saved.status = 'selesai'; }
+            catch (pe) { pkMsg = ' Paket belum terpakai: ' + pe.message; }
+          } else pkMsg = ' Paket akan dipakai saat tindakan dilakukan (tombol Pakai paket di Jadwal).';
+        }
+        upsert(state.records || (state.records = []), saved, 'id'); toast((edit ? 'Rekam medis diperbarui.' : 'Rekam medis tersimpan.') + pkMsg); back();
       } catch (er) { busy(btn, false); showErr('rfErr', er.message); }
     };
     window.scrollTo(0, 0);
@@ -1897,7 +1920,7 @@
   function usePaketModal(r) {
     var list = activePaket(r.rm);
     var w = openModal('Pakai Paket untuk Tindakan', '<p style="margin:0 0 10px">' + esc(patName(r.rm)) + ' • ' + fmtTgl(r.tanggal) + '</p><div class="f-row"><label>Pilih paket</label><select id="upk">' +
-      list.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.nama) + ' — sisa ' + (p.total - p.terpakai) + ' sesi (s.d. ' + fmtD(p.kedaluwarsa) + ')</option>'; }).join('') + '</select></div>' +
+      list.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === r.paketId ? ' selected' : '') + '>' + esc(p.nama) + ' — sisa ' + (p.total - p.terpakai) + ' sesi (s.d. ' + fmtD(p.kedaluwarsa) + ')</option>'; }).join('') + '</select></div>' +
       '<p class="hint">Tindakan akan berstatus Selesai. Bila kuota habis, paket menjadi Selesai.</p><div class="err hidden" id="upErr"></div>' +
       '<div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="upOk">Pakai paket</button></div>');
     $('#upOk', w).onclick = async function () {
