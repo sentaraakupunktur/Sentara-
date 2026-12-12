@@ -1214,7 +1214,7 @@
       var g = by[u.username] || { visit: 0, pend: 0, list: [] };
       var kom = u.tipe === 'rp' ? u.nilai * g.visit : Math.round(g.pend * u.nilai / 100);
       tot += kom; totV += g.visit;
-      return '<div class="card km-i" data-u="' + esc(u.username) + '"><div class="st-h"><b>' + esc(u.nama) + '</b><button class="btn btn-gray btn-sm" data-ka="set">Atur komisi</button></div>' +
+      return '<div class="card km-i" data-u="' + esc(u.username) + '"><div class="st-h"><b>' + esc(u.nama) + '</b><span><button class="btn btn-gray btn-sm" data-ka="set">Atur komisi</button> <button class="btn btn-gray btn-sm" data-ka="del" style="color:#c0392b">Hapus</button></span></div>' +
         '<div class="km-g"><span>Visit selesai<b>' + g.visit + '</b></span><span>Pendapatan<b>' + rp(g.pend) + '</b></span><span>Komisi<b class="pos">' + rp(kom) + '</b></span></div>' +
         '<p class="hint" style="margin:6px 0 0">Aturan: ' + (u.nilai ? (u.tipe === 'rp' ? rp(u.nilai) + ' per visit selesai' : u.nilai + '% dari pendapatan tindakan') : 'belum diatur') + '</p>' +
         (g.list.length ? '<details class="km-d"><summary>Rincian ' + g.list.length + ' visit</summary>' + g.list.sort(function (a, b) { return a.r.tanggal < b.r.tanggal ? -1 : 1; }).map(function (x) { return '<div class="km-r"><span>' + esc(fmtD(x.r.tanggal)) + ' • ' + esc(patName(x.r.rm)) + '</span><b>' + rp(x.pend) + '</b></div>'; }).join('') + '</details>' : '') + '</div>';
@@ -1225,8 +1225,20 @@
       '<p class="hint">Pendapatan dihitung dari pembayaran yang terhubung ke tindakan, ditambah harga per sesi bila memakai paket.</p>';
     root.onclick = function (e) {
       var b = e.target.closest('[data-ka]'); if (!b) return;
-      var u = state.komisi.filter(function (x) { return x.username === b.closest('.km-i').dataset.u; })[0]; if (u) komisiForm(u);
+      var u = state.komisi.filter(function (x) { return x.username === b.closest('.km-i').dataset.u; })[0]; if (!u) return;
+      if (b.dataset.ka === 'del') { komisiHapus(u, b); return; }
+      komisiForm(u);
     };
+  }
+  async function komisiHapus(u, btn) {
+    if (!confirm('Hapus komisi "' + u.nama + '"?\n\nAturan komisinya dihapus dan nama petugas ini dikosongkan dari semua rekam medis. Akun login petugas tidak dihapus.')) return;
+    btn.disabled = true;
+    try {
+      var r = await api('komisi.delete', { username: u.username });
+      u.tipe = 'persen'; u.nilai = 0;
+      (state.records || []).forEach(function (x) { if (x.terapis === u.username) x.terapis = ''; });
+      renderKomisi(); toast('Komisi dihapus' + (r && r.rekam ? ', ' + r.rekam + ' rekam medis dikosongkan.' : '.'));
+    } catch (er) { btn.disabled = false; toast(er.message, true); }
   }
   function komisiForm(u) {
     var w = openModal('Atur Komisi • ' + u.nama, '<div class="f-row"><label>Cara hitung</label><select id="kfT"><option value="persen"' + (u.tipe !== 'rp' ? ' selected' : '') + '>Persen dari pendapatan tindakan</option><option value="rp"' + (u.tipe === 'rp' ? ' selected' : '') + '>Nominal tetap per visit selesai</option></select></div>' +
