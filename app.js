@@ -1925,9 +1925,16 @@
   function kalenderModal() {
     var w = openModal('Kalender HP (langganan jadwal)', '<p class="hint" style="margin:0 0 8px">Tautkan sekali di aplikasi Kalender HP/tablet, lalu pasien terjadwal muncul otomatis dan ikut berubah bila jadwal diubah. Tautan ini rahasia, jangan dibagikan. Isi event: nama pasien, jam, layanan (tanpa alamat).</p><div class="f-row"><label>Tautan langganan</label><input id="kalU" readonly value="Memuat…"></div>' +
       '<div class="m-actions"><button class="btn btn-gray" id="kalNew">Buat tautan baru</button><button class="btn btn-grad" id="kalCp">Salin tautan</button></div>' +
-      '<p class="hint" style="margin-top:10px"><b>Di Kalender Huawei:</b> buka Kalender → menu (⋮ / ☰) → Pengaturan → Tambah akun/Langganan kalender (nama menu bisa berbeda) → tempel tautan. Pembaruan mengikuti jadwal sinkron Kalender (biasanya tiap beberapa jam).</p>');
+      '<p class="hint" style="margin-top:10px"><b>Di Kalender Huawei:</b> buka Kalender → menu (⋮ / ☰) → Pengaturan → Tambah akun/Langganan kalender (nama menu bisa berbeda) → tempel tautan. Pembaruan mengikuti jadwal sinkron Kalender (biasanya tiap beberapa jam).</p>' +
+      '<h4 class="dh" style="margin-top:14px">Lewat Google Calendar</h4><p class="hint" style="margin:0 0 8px">Jadwal terjadwal ditulis otomatis ke Google Calendar akun pemilik Apps Script (diperbarui tiap 10 menit). Tambahkan akun Google yang sama di HP/tablet (Pengaturan → Akun → Google) dan aktifkan sinkron Kalender.</p><div class="m-actions"><button class="btn btn-soft" id="kalSync">Sinkronkan sekarang</button></div><p class="hint" id="kalSyncR" style="margin:6px 0 0"></p>');
     var set = function (k) { $('#kalU', w).value = String(CFG.apiUrl).replace(/[?#].*$/, '') + '?kal=' + k; };
     api('kal.info', {}).then(function (r) { set(r.key); }).catch(function (e) { $('#kalU', w).value = e.message; });
+    $('#kalSync', w).onclick = async function () {
+      busy(this, true, 'Menyinkronkan…');
+      try { var r = await api('kal.sync', {}); $('#kalSyncR', w).textContent = 'Selesai: ' + r.dibuat + ' dibuat, ' + r.diubah + ' diubah, ' + r.dihapus + ' dihapus.'; }
+      catch (e) { $('#kalSyncR', w).textContent = e.message + ' (pastikan T5_setupKalender sudah dijalankan sekali di Apps Script)'; }
+      busy(this, false);
+    };
     $('#kalCp', w).onclick = async function () { toast((await copyText($('#kalU', w).value)) ? 'Tautan disalin.' : 'Gagal menyalin. Tahan tautan lalu salin manual.', false); };
     $('#kalNew', w).onclick = async function () { if (!confirm('Buat tautan baru? Tautan lama berhenti bekerja dan kalender HP harus berlangganan ulang.')) return; try { var r = await api('kal.reset', {}); set(r.key); toast('Tautan baru dibuat.'); } catch (e) { toast(e.message, true); } };
   }
