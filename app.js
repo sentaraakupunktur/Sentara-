@@ -834,7 +834,7 @@
     r = r || {};
     var edit = !!r.id, v = $('#view');
     v.innerHTML = '<div class="empty">Memuat formulir…</div>';
-    try { await Promise.all([ensure('patients', 'patients.list'), ensure('kasus', 'kasus.list'), ensure('layanan', 'layanan.list'), ensureSoft('stok', 'stok.list'), ensureSoft('terapis', 'terapis.list'), ensureSoft('paket', 'paket.list')]); }
+    try { await Promise.all([ensure('patients', 'patients.list'), ensure('kasus', 'kasus.list'), ensure('layanan', 'layanan.list'), ensureSoft('terapis', 'terapis.list'), ensureSoft('paket', 'paket.list')]); }
     catch (e) { return loadErr(v, e.message, function () { recForm(r); }); }
     var pat = r.rm ? findPatient(r.rm) : null;
     var layOn = (r.layanan || []).map(function (l) { return l.id; });
@@ -875,13 +875,12 @@
         grid('f-2', [fT('ttdNama', 'Nama yang menandatangani', r.ttdNama, 'Nama pasien / wali'), fT('ttdHub', 'Hubungan dengan pasien', r.ttdHub, 'Pasien sendiri / suami / anak')]) +
         '<div class="f-row"><label>Tanda tangan</label>' + (r.ttd ? '<div id="sigOld" class="bc-tools"><span class="chip on">Sudah ditandatangani' + (r.ttdWaktu ? ' • ' + fmtTgl(r.ttdWaktu) : '') + '</span><button type="button" class="btn btn-sm btn-soft" id="sigSee">Lihat</button><button type="button" class="btn btn-sm btn-gray" id="sigNew">Tanda tangan ulang</button></div>' : '') +
         '<div id="sigBox"' + (r.ttd ? ' class="hidden"' : '') + '></div></div>', true) +
-      det('13. Terapis & Bahan Terpakai', bahanSection(r), true) +
+      det('13. Terapis', bahanSection(r), true) +
       '<div class="err hidden" id="rfErr"></div><div class="savebar"><button type="button" class="btn btn-gray" id="rCancel">Batal</button><button class="btn btn-grad" type="submit">Simpan Tindakan</button></div></form>';
 
     var form = $('#rf'), newFoto = null, delFoto = false;
     var marks = (Array.isArray(r.body) ? r.body : []).map(function (p) { return { x: +p.x, y: +p.y, k: p.k === 't' ? 't' : 'n' }; });
     bodyEditor($('#bcBox'), marks);
-    bahanBind(form);
     var sig = null, sigBox = $('#sigBox');
     if (!r.ttd) sig = sigPad(sigBox);
     else {
@@ -939,8 +938,7 @@
       o.foto = delFoto ? '' : (r.foto || '');
       o.setuju = (o.setuju || []).length > 0;
       o.body = marks.slice();
-      o.bahan = bahanRead(form); o.terapis = $('#rfTer') ? $('#rfTer').value : (r.terapis || ''); o.terapis2 = $('#rfTer2') ? $('#rfTer2').value : (r.terapis2 || ''); if (o.terapis2 && o.terapis2 === o.terapis) o.terapis2 = '';
-      if (!$('#rfTer') || !(state.stok || []).length) { if (r.bahan && !(state.stok || []).length) o.bahan = r.bahan; }
+      o.bahan = r.bahan || []; o.terapis = $('#rfTer') ? $('#rfTer').value : (r.terapis || ''); o.terapis2 = $('#rfTer2') ? $('#rfTer2').value : (r.terapis2 || ''); if (o.terapis2 && o.terapis2 === o.terapis) o.terapis2 = '';
       o.ttd = r.ttd || ''; o.ttdWaktu = r.ttdWaktu || '';
       var sigNew = sig && sig.used();
       if (sigNew && !o.setuju) return showErr('rfErr', 'Centang "Pasien / wali menyetujui" sebelum menyimpan tanda tangan.');
@@ -1094,27 +1092,13 @@
     (r.bahan || []).forEach(function (b) { used[b.id] = b.jml; });
     var opts = '<option value="">— Pilih terapis —</option>' + tl.map(function (t) { return '<option value="' + esc(t.username) + '"' + (t.username === cur ? ' selected' : '') + '>' + esc(t.nama) + '</option>'; }).join('');
     if (cur && !tl.some(function (t) { return t.username === cur; })) opts += '<option value="' + esc(cur) + '" selected>' + esc(cur) + '</option>';
-    var items = state.stok || [];
     var cur2 = r.terapis2 || '', opts2 = '<option value="">— Tidak ada —</option>' + tl.map(function (t) { return '<option value="' + esc(t.username) + '"' + (t.username === cur2 ? ' selected' : '') + '>' + esc(t.nama) + '</option>'; }).join('');
     if (cur2 && !tl.some(function (t) { return t.username === cur2; })) opts2 += '<option value="' + esc(cur2) + '" selected>' + esc(cur2) + '</option>';
     return '<div class="f-row"><label>Terapis yang menangani</label><select id="rfTer">' + opts + '</select></div>' +
-      '<div class="f-row"><label>Terapis ke-2 (jika kunjungan dilakukan 2 terapis)</label><select id="rfTer2">' + opts2 + '</select></div>' +
-      (items.length ? '<div class="f-row"><label>Bahan terpakai (stok berkurang otomatis)</label><div class="bh">' + items.map(function (s) {
-        return '<label class="bh-i"><span>' + esc(s.nama) + '<small>sisa ' + s.stok + ' ' + esc(s.satuan) + '</small></span><input type="number" inputmode="numeric" min="0" step="1" data-bh="' + esc(s.id) + '" data-std="' + s.perSesi + '" value="' + (used[s.id] || '') + '" placeholder="0"></label>';
-      }).join('') + '</div><button type="button" class="btn btn-sm btn-soft" id="bhStd" style="margin-top:8px">Isi jumlah standar per sesi</button></div>' : '<p class="hint">Belum ada data stok alat. Admin bisa menambahkannya di menu Stok Alat.</p>');
-  }
-  function bahanBind(form) {
-    var b = $('#bhStd'); if (b) b.onclick = function () { form.querySelectorAll('[data-bh]').forEach(function (i) { if (!i.value && +i.dataset.std) i.value = i.dataset.std; }); };
-  }
-  function bahanRead(form) {
-    var out = [];
-    form.querySelectorAll('[data-bh]').forEach(function (i) { var n = Math.round(+i.value); if (n > 0) { var s = (state.stok || []).filter(function (x) { return x.id === i.dataset.bh; })[0]; out.push({ id: i.dataset.bh, nama: s ? s.nama : '', jml: n }); } });
-    return out;
+      '<div class="f-row"><label>Terapis ke-2 (jika kunjungan dilakukan 2 terapis)</label><select id="rfTer2">' + opts2 + '</select></div>';
   }
   function bahanDetail(r) {
-    var b = r.bahan || [];
-    return '<h4 class="dh">Terapis & bahan</h4><dl class="kv"><dt>Terapis</dt><dd>' + esc(terapisName(r.terapis) || '-') + (r.terapis2 ? ' & ' + esc(terapisName(r.terapis2)) : '') + '</dd><dt>Bahan</dt><dd>' +
-      (b.length ? b.map(function (x) { var s = (state.stok || []).filter(function (y) { return y.id === x.id; })[0]; return esc((s && s.nama) || x.nama || x.id) + ' × ' + x.jml; }).join('<br>') : '-') + '</dd></dl>';
+    return '<h4 class="dh">Terapis</h4><dl class="kv"><dt>Terapis</dt><dd>' + esc(terapisName(r.terapis) || '-') + (r.terapis2 ? ' & ' + esc(terapisName(r.terapis2)) : '') + '</dd></dl>';
   }
 
   /* ---- halaman Stok Alat ---- */
@@ -1139,14 +1123,14 @@
         var lw = s.stok <= s.minimal, pct = Math.max(4, Math.min(100, s.minimal ? s.stok / (s.minimal * 3) * 100 : 100));
         return '<div class="card st-i' + (lw ? ' low' : '') + '" data-id="' + esc(s.id) + '"><div class="st-h"><b>' + esc(s.nama) + '</b>' + (lw ? '<span class="chip red">Perlu dibeli</span>' : '<span class="chip green">Aman</span>') + '</div>' +
           '<div class="st-n"><b>' + s.stok + '</b> ' + esc(s.satuan) + '<span class="mut"> • minimal ' + s.minimal + (s.perSesi ? ' • standar ' + s.perSesi + '/sesi' : '') + '</span></div>' +
-          '<div class="st-bar"><i style="width:' + pct + '%"></i></div><div class="ja"><button class="btn btn-grad btn-sm" data-sa="in">' + ic('plus') + ' Barang masuk</button>' +
+          '<div class="st-bar"><i style="width:' + pct + '%"></i></div><div class="ja"><button class="btn btn-grad btn-sm" data-sa="in">' + ic('plus') + ' Barang masuk</button><button class="btn btn-soft btn-sm" data-sa="out">Pengeluaran</button>' +
           '<button class="btn btn-gray btn-sm" data-sa="log">Riwayat</button>' + (admin ? '<button class="btn btn-gray btn-sm" data-sa="edit">Edit</button><button class="btn btn-gray btn-sm" data-sa="del">Hapus</button>' : '') + '</div></div>';
       }).join('') : '<div class="card empty">' + (state.stok.length ? 'Tidak ditemukan.' : 'Belum ada data stok.') + '</div>');
     root.onclick = async function (e) {
       var b = e.target.closest('[data-sa]'); if (!b) return;
       var s = state.stok.filter(function (x) { return x.id === b.closest('.st-i').dataset.id; })[0]; if (!s) return;
       var a = b.dataset.sa;
-      if (a === 'in') stokMasukModal(s); else if (a === 'log') stokLogModal(s); else if (a === 'edit') stokForm(s);
+      if (a === 'in') stokMasukModal(s); else if (a === 'out') stokKeluarModal(s); else if (a === 'log') stokLogModal(s); else if (a === 'edit') stokForm(s);
       else if (a === 'del' && confirm('Hapus "' + s.nama + '" dari daftar stok?')) {
         try { await api('stok.delete', { id: s.id }); state.stok = state.stok.filter(function (x) { return x.id !== s.id; }); renderStok(); toast('Dihapus.'); } catch (er) { toast(er.message, true); }
       }
@@ -1174,6 +1158,19 @@
       busy(this, true, 'Menyimpan…');
       try { var r = await api('stok.masuk', { id: s.id, jumlah: $('#smJ', w).value, ket: $('#smK', w).value }); Object.assign(s, r); closeModal(); toast('Stok ' + s.nama + ' sekarang ' + r.stok + '.'); renderStok(); }
       catch (er) { busy(this, false); showErr('smErr', er.message); }
+    };
+  }
+  function stokKeluarModal(s) {
+    var w = openModal('Pengeluaran Stok', '<p style="margin:0 0 10px"><b>' + esc(s.nama) + '</b> • stok sekarang ' + s.stok + ' ' + esc(s.satuan) + '</p>' +
+      '<div class="f-row"><label>Jumlah keluar</label><input type="number" id="skJ" inputmode="numeric" min="1" step="1"></div>' +
+      '<div class="f-row"><label>Alasan</label><select id="skA"><option>Dipakai</option><option>Rusak</option><option>Hilang</option><option>Kedaluwarsa</option><option>Dibuang</option><option>Lainnya</option></select></div>' +
+      '<div class="f-row"><label>Keterangan (opsional)</label><input id="skK" placeholder="Contoh: dipakai visit Bu Ani"></div><div class="err hidden" id="skErr"></div>' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Batal</button><button class="btn btn-grad" id="skOk">Simpan</button></div>');
+    $('#skJ', w).focus();
+    $('#skOk', w).onclick = async function () {
+      busy(this, true, 'Menyimpan…');
+      try { var r = await api('stok.keluar', { id: s.id, jumlah: $('#skJ', w).value, alasan: $('#skA', w).value, ket: $('#skK', w).value }); Object.assign(s, r); closeModal(); toast('Stok ' + s.nama + ' sekarang ' + r.stok + '.'); renderStok(); }
+      catch (er) { busy(this, false); showErr('skErr', er.message); }
     };
   }
   async function stokLogModal(s) {
