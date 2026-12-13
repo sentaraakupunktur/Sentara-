@@ -1874,7 +1874,7 @@
   function pageJadwal() {
     var v = $('#view');
     v.innerHTML = '<div id="jroot"><div class="card toolbar jbar"><button class="btn btn-gray btn-sm" data-mv="-1" aria-label="Bulan sebelumnya">‹</button><b class="mtitle" id="jt"></b><button class="btn btn-gray btn-sm" data-mv="1" aria-label="Bulan berikutnya">›</button>' +
-      '<button class="btn btn-soft btn-sm" data-today>Hari ini</button><button class="btn btn-gray btn-sm" id="jtpl">Template pesan</button><button class="btn btn-grad" id="jadd">' + ic('plus') + ' Tambah Jadwal</button></div>' +
+      '<button class="btn btn-soft btn-sm" data-today>Hari ini</button><button class="btn btn-gray btn-sm" id="jtpl">Template pesan</button>' + (state.user.role === 'admin' ? '<button class="btn btn-gray btn-sm" id="jkal">Kalender HP</button>' : '') + '<button class="btn btn-grad" id="jadd">' + ic('plus') + ' Tambah Jadwal</button></div>' +
       '<div class="card cal" id="cal"><div class="empty">Memuat jadwal…</div></div><div id="jday"></div></div>';
     var root = $('#jroot');
     root.addEventListener('click', function (e) {
@@ -1884,10 +1884,11 @@
       else if (d) { state.jd = d.dataset.d; renderJadwal(); }
       else if (a) {
         var r = state.records.filter(function (x) { return x.id === a.dataset.id; })[0]; if (!r) return;
-        if (a.dataset.ja === 'ingat') reminderModal(r); else if (a.dataset.ja === 'bayar') payForm({ rmd: r }); else if (a.dataset.ja === 'paket') usePaketModal(r); else if (a.dataset.ja === 'detail') recDetail(r);
+        if (a.dataset.ja === 'ingat') reminderModal(r); else if (a.dataset.ja === 'bayar') payForm({ rmd: r }); else if (a.dataset.ja === 'paket') usePaketModal(r); else if (a.dataset.ja === 'detail') recDetail(r); else if (a.dataset.ja === 'kal') kalenderVisit(r);
       }
     });
     $('#jtpl').onclick = function () { tplModal(); };
+    if ($('#jkal')) $('#jkal').onclick = kalenderModal;
     $('#jadd').onclick = function () { state.page = 'rekam'; store.set('mv_page', 'rekam'); loadPage(); setTimeout(function () { var b = $('#radd'); if (b) b.click(); }, 50); };
     Promise.all([ensure('patients', 'patients.list'), ensure('records', 'rm.list'), ensure('paket', 'paket.list')]).then(function () { if (state.page === 'jadwal' && $('#cal')) renderJadwal(); })
       .catch(function (e) { if (state.page === 'jadwal' && $('#cal')) loadErr($('#cal'), e.message, pageJadwal); });
@@ -1915,9 +1916,33 @@
         '<div class="ja"><button class="btn btn-soft btn-sm" data-ja="ingat" data-id="' + esc(r.id) + '">' + ic('phone') + ' Pengingat</button>' +
         ((findPatient(r.rm) || {}).alamat ? '<a class="btn btn-gray btn-sm" target="_blank" rel="noopener" href="' + esc(mapsLink(findPatient(r.rm).alamat)) + '">' + ic('pin') + ' Rute</a>' : '') +
         (st === 'terjadwal' ? '<button class="btn btn-grad btn-sm" data-ja="bayar" data-id="' + esc(r.id) + '">' + ic('card') + ' Bayar</button>' : '') +
+        (st === 'terjadwal' ? '<button class="btn btn-gray btn-sm" data-ja="kal" data-id="' + esc(r.id) + '">Kalender</button>' : '') +
         (pk ? '<button class="btn btn-gray btn-sm" data-ja="paket" data-id="' + esc(r.id) + '">' + ic('pkg') + ' Pakai paket</button>' : '') + '</div></div>';
     }).join('') : '<div class="card empty">Tidak ada jadwal pada hari ini.</div>');
     jarakFill();
+  }
+  /* ---- Kalender HP: tautan langganan (.ics) + tombol tambah per visit ---- */
+  function kalenderModal() {
+    var w = openModal('Kalender HP (langganan jadwal)', '<p class="hint" style="margin:0 0 8px">Tautkan sekali di aplikasi Kalender HP/tablet, lalu pasien terjadwal muncul otomatis dan ikut berubah bila jadwal diubah. Tautan ini rahasia, jangan dibagikan. Isi event: nama pasien, jam, layanan (tanpa alamat).</p><div class="f-row"><label>Tautan langganan</label><input id="kalU" readonly value="Memuat…"></div>' +
+      '<div class="m-actions"><button class="btn btn-gray" id="kalNew">Buat tautan baru</button><button class="btn btn-grad" id="kalCp">Salin tautan</button></div>' +
+      '<p class="hint" style="margin-top:10px"><b>Di Kalender Huawei:</b> buka Kalender → menu (⋮ / ☰) → Pengaturan → Tambah akun/Langganan kalender (nama menu bisa berbeda) → tempel tautan. Pembaruan mengikuti jadwal sinkron Kalender (biasanya tiap beberapa jam).</p>');
+    var set = function (k) { $('#kalU', w).value = String(CFG.apiUrl).replace(/[?#].*$/, '') + '?kal=' + k; };
+    api('kal.info', {}).then(function (r) { set(r.key); }).catch(function (e) { $('#kalU', w).value = e.message; });
+    $('#kalCp', w).onclick = async function () { toast((await copyText($('#kalU', w).value)) ? 'Tautan disalin.' : 'Gagal menyalin. Tahan tautan lalu salin manual.', false); };
+    $('#kalNew', w).onclick = async function () { if (!confirm('Buat tautan baru? Tautan lama berhenti bekerja dan kalender HP harus berlangganan ulang.')) return; try { var r = await api('kal.reset', {}); set(r.key); toast('Tautan baru dibuat.'); } catch (e) { toast(e.message, true); } };
+  }
+  function kalenderVisit(r) {
+    var t = String(r.tanggal).replace(/[-:]/g, '').replace(/ /g, 'T').slice(0, 13), p = findPatient(r.rm) || {};
+    var pad = function (s) { return s; }, endH = (+t.slice(9, 11) + 1), end = t.slice(0, 9) + ('0' + Math.min(endH, 23)).slice(-2) + t.slice(11, 13);
+    var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z/, 'Z');
+    var tx = function (s) { return String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); };
+    var ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Sentara Akupunktur//Visit//ID', 'BEGIN:VEVENT', 'UID:' + r.id + '@sentara', 'DTSTAMP:' + stamp,
+      t.length >= 13 ? 'DTSTART:' + t + '00' : 'DTSTART;VALUE=DATE:' + t.slice(0, 8), t.length >= 13 ? 'DTEND:' + end + '00' : 'DTEND;VALUE=DATE:' + t.slice(0, 8),
+      'SUMMARY:' + tx('Visit: ' + (p.nama || r.rm)), 'DESCRIPTION:' + tx((layNames(r) ? layNames(r) + '\n' : '') + 'No. RM ' + r.rm), 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    var blob = new Blob([ics], { type: 'text/calendar' }), u = URL.createObjectURL(blob);
+    if (IS_HUAWEI) { window.open(u, '_blank'); toast('Membuka file kalender. Pilih Kalender untuk menyimpan.', false); return; }
+    var a = document.createElement('a'); a.href = u; a.download = 'visit-' + r.id + '.ics'; document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(u); a.remove(); }, 2000); toast('File kalender dibuat. Buka untuk menambah ke Kalender.', false);
   }
   function reminderModal(r) {
     var p = findPatient(r.rm) || {}, lay = layNames(r);
