@@ -161,7 +161,7 @@
       '<div class="login-wrap"><div class="login-card">' +
       '<img class="logo" src="' + esc(LOGO) + '" alt="Logo ' + esc(BRAND) + '">' +
       '<h1>' + esc(BRAND_UP) + '</h1>' +
-      '<p class="sub">Sistem Manajemen Visit &amp; Rekam Medis TCM</p>' +
+      '<p class="sub">' + esc(CFG.tagline || 'Homecare Akupunktur & Bekam') + '</p>' +
       '<form id="lf" novalidate>' +
       '<label class="lb" for="lu">Username</label>' +
       '<div class="field">' + ic('user') + '<input id="lu" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Masukkan username"></div>' +
@@ -171,9 +171,6 @@
       '<div class="err ' + (state.loginMsg ? '' : 'hidden') + '" id="lerr">' + esc(state.loginMsg) + '</div>' +
       '<button class="btn btn-grad btn-block" id="lbtn" type="submit">Masuk ke Sistem ' + ic('arrow') + '</button>' +
       '</form>' +
-      '<div class="login-sep"></div>' +
-      '<button class="link-green" id="lfb" type="button">' + ic('star') + ' Formulir Kritik &amp; Saran Pasien</button>' +
-      '<a class="link-green" href="' + esc(bookingUrl()) + '" style="margin-top:6px;text-decoration:none">' + ic('calendar') + ' Booking Terapi ke Rumah</a>' +
       (LOCK ? '' : '<button class="link-green" id="lchg" type="button" style="margin-top:6px;color:var(--muted)">' + ic('file') + ' Ganti database</button>') +
       '</div></div>';
     state.loginMsg = '';
@@ -182,7 +179,6 @@
       p.type = show ? 'text' : 'password';
       this.innerHTML = ic(show ? 'eyeoff' : 'eye');
     };
-    $('#lfb').onclick = feedbackForm;
     if ($('#lchg')) $('#lchg').onclick = changeDb;
     $('#lf').onsubmit = async function (ev) {
       ev.preventDefault();
