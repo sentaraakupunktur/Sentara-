@@ -1362,7 +1362,7 @@
   }
 
   /* ---- booking online (halaman publik) ---- */
-  function bookingUrl() { return location.href.split('#')[0].split('?')[0] + '?db=' + encodeURIComponent(API) + '#booking'; }
+  function bookingUrl() { return LOCK ? (CFG.pasienUrl || 'https://sentaraakupunktur.github.io/Form-pasien/') : location.href.split('#')[0].split('?')[0] + '?db=' + encodeURIComponent(API) + '#booking'; }
   function isBooking() { return /booking/.test(location.hash) || /[?&]booking/.test(location.search); }
   function renderBooking() {
     var t = nowLocal().slice(0, 10);
@@ -1399,7 +1399,7 @@
     v.innerHTML = '<div class="card toolbar"><select id="bkF" class="inp" style="max-width:220px"><option value="baru">Belum diproses</option><option value="">Semua</option><option value="diterima">Diterima</option><option value="ditolak">Ditolak</option></select>' +
       '<button class="btn btn-soft" id="bkLink">' + ic('file') + ' Salin link booking</button></div><div id="bkroot"><div class="card empty">Memuat booking…</div></div>';
     $('#bkF').onchange = renderBookingList;
-    $('#bkLink').onclick = async function () { toast((await copyText(bookingUrl())) ? 'Link disalin. Bagikan ke pasien lewat WA atau bio Instagram.' : 'Gagal menyalin.', false); };
+    $('#bkLink').onclick = async function () { toast((await copyText(bookingUrl())) ? 'Link halaman pasien disalin. Bagikan lewat WA atau bio Instagram.' : 'Gagal menyalin.', false); };
     Promise.all([api('booking.list'), ensure('patients', 'patients.list'), ensure('layanan', 'layanan.list')]).then(function (r) { state.booking = r[0]; if (state.page === 'booking') renderBookingList(); updateBadge(); })
       .catch(function (e) { if (state.page === 'booking' && $('#bkroot')) loadErr($('#bkroot'), e.message, pageBooking); });
   }
