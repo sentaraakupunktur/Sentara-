@@ -1599,6 +1599,27 @@
     var v = { nama: p.nama || 'Bapak/Ibu', klinik: BRAND, tanggal: fmtHari(r.tanggal), jam: timeOf(r.tanggal) ? timeOf(r.tanggal) + ' ' + TZL : '-', layanan: layNames(r) || 'terapi', kasus: r.kasus || '', alamat: p.alamat || '' };
     return t.replace(/\{(\w+)\}/g, function (m, k) { return k in v ? v[k] : m; }).replace(/\s*\(terapi\)/, '');
   }
+  /* ---- template caption invoice ---- */
+  var INV_DEF = 'Invoice {inv} - {klinik}\nPasien: {nama}\nTanggal: {tanggal}\nTotal tagihan: {tagihan}\nDibayar: {dibayar}\nStatus: {status}\nTerima kasih 🙏';
+  var INV_REF = 'Bukti refund {inv} - {klinik}\nPasien: {nama}\nRefund: {jumlah}\nTerima kasih 🙏';
+  function invTplGet() { var b = jst.get('mv_brand') || {}; return b.pesanInvoice || INV_DEF; }
+  function invCaption(t, v) { return String(t).replace(/\{(\w+)\}/g, function (m, k) { return v[k] !== undefined ? v[k] : m; }); }
+  function invTplModal(ex, after) {
+    var keys = ['{nama}', '{inv}', '{tanggal}', '{tagihan}', '{dibayar}', '{sisa}', '{status}', '{klinik}'];
+    var w = openModal('Template Caption Invoice', '<p class="hint" style="margin:0 0 10px">Template ini dipakai untuk caption <b>semua</b> invoice oleh semua pengguna. Kata dalam kurung kurawal diganti otomatis:</p>' +
+      '<div class="tpl-k">' + keys.map(function (k) { return '<button type="button" class="chip blue" data-k="' + k + '">' + k + '</button>'; }).join('') + '</div>' +
+      '<div class="f-row"><textarea id="itT" rows="8">' + esc(invTplGet()) + '</textarea></div><div class="card" style="padding:12px 14px"><b style="font-size:13px">Contoh hasil</b><p id="itP" style="margin:6px 0 0;font-size:14px;line-height:1.5;white-space:pre-line"></p></div>' +
+      '<div class="err hidden" id="itErr"></div><div class="m-actions"><button class="btn btn-gray" id="itDef">Kembalikan bawaan</button><button class="btn btn-grad" id="itOk">Simpan untuk semua</button></div>');
+    var ta = $('#itT', w), prev = function () { $('#itP', w).textContent = invCaption(ta.value, ex); };
+    ta.oninput = prev; prev();
+    w.querySelector('.tpl-k').onclick = function (e) { var b = e.target.closest('[data-k]'); if (!b) return; var s = ta.selectionStart || ta.value.length; ta.value = ta.value.slice(0, s) + b.dataset.k + ta.value.slice(ta.selectionEnd || s); ta.focus(); prev(); };
+    $('#itDef', w).onclick = function () { ta.value = INV_DEF; prev(); };
+    $('#itOk', w).onclick = async function () {
+      busy(this, true, 'Menyimpan…');
+      try { var r = await api('template.save', { invoice: ta.value }); var b = jst.get('mv_brand') || {}; b.pesanInvoice = r.invoice; jst.set('mv_brand', b); closeModal(); toast('Template caption invoice disimpan.'); if (after) after(); }
+      catch (e) { busy(this, false); showErr('itErr', e.message); }
+    };
+  }
   function tplModal(after) {
     var w = openModal('Template Pesan Pengingat', '<p class="hint" style="margin:0 0 10px">Template ini dipakai untuk <b>semua</b> pengingat jadwal oleh semua pengguna. Kata dalam kurung kurawal diganti otomatis:</p>' +
       '<div class="tpl-k">' + ['{nama}', '{tanggal}', '{jam}', '{layanan}', '{kasus}', '{alamat}', '{klinik}'].map(function (k) { return '<button type="button" class="chip blue" data-k="' + k + '">' + k + '</button>'; }).join('') + '</div>' +
@@ -2261,9 +2282,18 @@
     var w = openModal('Invoice ' + p.inv, '<div class="empty">Membuat invoice…</div>', { wide: true });
     var inv = await drawInvoice(p), body = $('#mBody', w); if (!body) return;
     var pat = findPatient(p.rm) || {}, wl = waLink(pat.wa);
-    var msg = (p.tipe === 'refund' ? 'Bukti refund ' : 'Invoice ') + p.inv + ' - ' + BRAND + '\nPasien: ' + (pat.nama || p.rm) + '\n' + (p.tipe === 'refund' ? 'Refund: ' + rp(p.jumlah) : 'Total tagihan: ' + rp(p.tagihan) + '\nDibayar: ' + rp(inv.paid) + (inv.sisa > 0 ? '\nSisa: ' + rp(inv.sisa) : '\nStatus: LUNAS')) + '\nTerima kasih 🙏';
+    var invVals = { inv: p.inv, klinik: BRAND, nama: pat.nama || p.rm, tanggal: fmtD(p.tanggal), tagihan: rp(p.tagihan), dibayar: rp(inv.paid), sisa: rp(inv.sisa), jumlah: rp(p.jumlah),
+      status: p.tipe === 'refund' ? 'REFUND' : (inv.sisa > 0 ? 'BELUM LUNAS (sisa ' + rp(inv.sisa) + ')' : 'LUNAS') };
+    var msg = invCaption(p.tipe === 'refund' ? INV_REF : invTplGet(), invVals);
     body.innerHTML = '<img class="invimg" src="' + inv.url + '" alt="Invoice ' + esc(p.inv) + '"><div class="inv-act"><button class="btn btn-soft" id="ivCopy">Salin gambar</button><button class="btn btn-grad" id="ivWa"' + (wl ? '' : ' disabled') + '>' + ic('phone') + ' Kirim WhatsApp</button><button class="btn btn-gray" id="ivDl">Simpan</button></div>' +
-      (wl ? '' : '<p class="hint">Pasien belum memiliki nomor WhatsApp.</p>') + '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button></div>';
+      (wl ? '' : '<p class="hint">Pasien belum memiliki nomor WhatsApp.</p>') +
+      '<div class="f-row" style="margin-top:12px"><label>Caption pesan WhatsApp (bisa diedit sebelum dikirim)</label><textarea id="ivMsg" rows="7">' + esc(msg) + '</textarea></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-gray btn-sm" id="ivCp">Salin caption</button><button class="btn btn-gray btn-sm" id="ivReset">Kembalikan dari template</button>' + (p.tipe === 'refund' ? '' : '<button class="btn btn-gray btn-sm" id="ivTpl">Ubah template caption</button>') + '</div>' +
+      '<div class="m-actions"><button class="btn btn-gray" data-close>Tutup</button></div>';
+    var ta = $('#ivMsg', w);
+    $('#ivCp', w).onclick = async function () { toast((await copyText(ta.value)) ? 'Caption disalin.' : 'Gagal menyalin. Tahan teks lalu salin manual.', false); };
+    $('#ivReset', w).onclick = function () { ta.value = invCaption(p.tipe === 'refund' ? INV_REF : invTplGet(), invVals); };
+    if ($('#ivTpl', w)) $('#ivTpl', w).onclick = function () { invTplModal(invVals, function () { invoiceModal(p); }); };
     var copyImg = function () {
       try { return navigator.clipboard.write([new ClipboardItem({ 'image/png': inv.blob })]).then(function () { return true; }, function () { return false; }); } catch (e) { return Promise.resolve(false); }
     };
@@ -2286,6 +2316,7 @@
       var a = document.createElement('a'); a.href = inv.url; a.download = p.inv + '.png'; document.body.appendChild(a); a.click(); a.remove(); toast('Gambar ' + p.inv + '.png disimpan.');
     };
     $('#ivWa', w).onclick = function () {
+      msg = ta.value;
       var file; try { file = new File([inv.blob], p.inv + '.png', { type: 'image/png' }); } catch (e) {}
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], text: msg }).catch(function () {}); return; }
       if (IS_HUAWEI) { // khusus Huawei: tampilkan gambar untuk disimpan, WhatsApp dibuka lewat tombol terpisah
